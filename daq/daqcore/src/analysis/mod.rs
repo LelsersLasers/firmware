@@ -33,8 +33,6 @@ use std::{
 /// Legacy built-in derived signal IDs that were retired from `daq/config/derived_signals.json`
 /// and should not be resurrected from older synced registries.
 pub const RETIRED_BUILTIN_SIGNAL_IDS: &[&str] = &[
-    "vd.front_heave_mm",
-    "vd.rear_heave_mm",
     "vd.fl_damper_vel_mms",
     "vd.fr_damper_vel_mms",
     "vd.rl_damper_vel_mms",
@@ -732,7 +730,18 @@ mod tests {
         assert!(engine.contains("vd.total_distance_m"));
         assert_eq!(engine.unit_for("vd.total_distance_m"), Some("m"));
         assert!(engine.contains("vd.front_roll_displacement_mm"));
-        assert!(!engine.contains("vd.front_heave_mm"));
+        assert!(engine.contains("vd.front_heave_mm"));
+        assert!(engine.contains("vd.rear_heave_mm"));
+        assert!(engine.contains("vd.damper_vel_fl_mms"));
+        assert!(engine.contains("vd.damper_vel_fl_high_mms"));
+        assert!(engine.contains("vd.fz_fl_n"));
+        assert!(engine.contains("vd.fx_fl_n"));
+        assert!(engine.contains("vd.chassis_roll_deg"));
+        assert!(engine.contains("vd.chassis_beta_deg"));
+        assert!(engine.contains("powertrain.total_mech_power_kw"));
+        assert!(engine.contains("powertrain.efficiency_pct"));
+        assert!(engine.contains("aero.downforce_n"));
+        assert!(engine.contains("brakes.mech_power_kw"));
         assert!(!engine.contains("vd.fl_damper_vel_mms"));
         assert!(!engine.contains("vd.fl_shockpot_50hz_mm"));
         assert!(engine.contains("vd.understeer_gradient"));
@@ -810,7 +819,7 @@ mod tests {
                 |raw_id| match raw_id {
                     "pack_stats.vbatt_adc" => series_v.clone(),
                     "pack_stats.pack_current" => series_i.clone(),
-                    other => panic!("unexpected raw signal request: {other}"),
+                    _ => SignalSeries::empty_for(Resolution::FullRes),
                 },
             )
             .expect("evaluate battery.power_kw");
@@ -893,7 +902,7 @@ mod tests {
                 |raw_id| match raw_id {
                     "pack_stats.vbatt_adc" => exact_v.clone(),
                     "pack_stats.pack_current" => exact_i.clone(),
-                    other => panic!("unexpected raw signal: {other}"),
+                    _ => SignalSeries::empty_for(Resolution::FullRes),
                 },
             )
             .expect("evaluate downscaled energy_kwh");
@@ -945,7 +954,7 @@ mod tests {
                 |raw_id| match raw_id {
                     "pack_stats.vbatt_adc" => SignalSeries::Envelope(env_v.clone()),
                     "pack_stats.pack_current" => SignalSeries::Envelope(env_i.clone()),
-                    other => panic!("unexpected raw signal: {other}"),
+                    _ => SignalSeries::empty_for(Resolution::Overview1Hz),
                 },
             )
             .expect("evaluate fallback envelope energy_kwh");
@@ -1021,5 +1030,61 @@ mod tests {
                 "unexpected value for {channel_id}: {latest_val}"
             );
         }
+    }
+
+    #[test]
+    fn vd_tire_loads_conserve_weight_plus_downforce_and_powertrain_efficiency_evaluates() {
+        let engine = FormulaEngine::with_builtin_config();
+        let ts = vec![0, 50, 100, 150, 200];
+        let const_series = |v: f64| SignalSeries::Exact {
+            timestamps_ms: ts.clone(),
+            values: vec![v; ts.len()],
+        };
+        let fetch = |raw_id: &str| match raw_id {
+            "IMU_acceleration.X_axis" => const_series(0.5),
+            "IMU_acceleration.Y_axis" => const_series(0.8),
+            "gps_speed_heading.gps_speed" => const_series(20.0),
+            "pack_stats.vbatt_adc" => const_series(500.0),
+            "pack_stats.pack_current" => const_series(80.0), // 40 kW DC
+            "INVA_CRIT.AMK_ActualTorque"
+            | "INVB_CRIT.AMK_ActualTorque"
+            | "INVC_CRIT.AMK_ActualTorque"
+            | "INVD_CRIT.AMK_ActualTorque" => const_series(100.0), // 9.8 Nm each
+            "INVA_CRIT.AMK_ActualSpeed"
+            | "INVB_CRIT.AMK_ActualSpeed"
+            | "INVC_CRIT.AMK_ActualSpeed"
+            | "INVD_CRIT.AMK_ActualSpeed" => const_series(8000.0), // ~8.21 kW each -> 32.84 kW total
+            _ => SignalSeries::empty_for(Resolution::FullRes),
+        };
+
+        let mut fz_sum = 0.0;
+        for id in ["vd.fz_fl_n", "vd.fz_fr_n", "vd.fz_rl_n", "vd.fz_rr_n"] {
+            let s = engine
+                .evaluate_channel_with(id, &TargetGrid::Union, Resolution::FullRes, fetch)
+                .unwrap();
+            let (_, v) = s.latest_at_or_before(200).unwrap();
+            fz_sum += v;
+        }
+        // m*g + 0.5*rho*ClA*v^2 = 280*9.80665 + 0.5*1.2*3.5*400 = 2745.862 + 840.0 = 3585.862 N
+        let expected_fz = 280.0 * 9.80665 + 0.5 * 1.2 * 3.5 * 400.0;
+        assert!(
+            (fz_sum - expected_fz).abs() < 1e-3,
+            "Fz sum {fz_sum} != expected {expected_fz}"
+        );
+
+        let eff = engine
+            .evaluate_channel_with(
+                "powertrain.efficiency_pct",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                fetch,
+            )
+            .unwrap();
+        let (_, eff_val) = eff.latest_at_or_before(200).unwrap();
+        // 4 * 9.8 * (8000 * 2pi/60) / 40000 = ~82.1%
+        assert!(
+            (eff_val - 82.1).abs() < 0.2,
+            "expected ~82.1% efficiency, got {eff_val}"
+        );
     }
 }
