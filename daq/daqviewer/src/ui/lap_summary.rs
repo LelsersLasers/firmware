@@ -728,12 +728,12 @@ fn query_metrics_for_range(
     let power = view.query_signal_range("battery.power_kw", range.clone(), res);
     let ax = view.query_signal_range("IMU_acceleration.X_axis", range.clone(), res);
     let ay = view.query_signal_range("IMU_acceleration.Y_axis", range.clone(), res);
-    let throttle = view.query_signal_range("pedal_values.throttle", range.clone(), res);
-    let brake = view.query_signal_range("pedal_values.brake", range.clone(), res);
-    let regen = view.query_signal_range("pedal_values.regen", range.clone(), res);
-    let pack_temp = view.query_signal_range("thermals.pack_max_temp_c", range.clone(), res);
-    let igbt_temp = view.query_signal_range("thermals.igbt_max_temp_c", range.clone(), res);
-    let motor_temp = view.query_signal_range("thermals.motor_max_temp_c", range.clone(), res);
+    let throttle = view.query_signal_range("pedals.throttle", range.clone(), res);
+    let brake = view.query_signal_range("pedals.brake", range.clone(), res);
+    let regen = view.query_signal_range("pedals.regen", range.clone(), res);
+    let pack_temp = view.query_signal_range("battery.pack_temp_c", range.clone(), res);
+    let igbt_temp = view.query_signal_range("thermals.max_igbt_temp_c", range.clone(), res);
+    let motor_temp = view.query_signal_range("thermals.max_motor_temp_c", range.clone(), res);
 
     daqcore::analysis::compute_run_metrics(
         range,

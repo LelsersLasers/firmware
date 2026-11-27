@@ -640,7 +640,7 @@ impl XYScatter {
                         let resp = ui.add(
                             eframe::egui::TextEdit::singleline(&mut self.filter_draft)
                                 .desired_width(170.0)
-                                .hint_text("e.g. brakes.total_pressure_bar > 5"),
+                                .hint_text("e.g. brakes.pressure_psi > 5"),
                         );
                         if resp.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter))
                         {
@@ -670,11 +670,11 @@ impl XYScatter {
                         for (name, expr) in [
                             (
                                 "Straight Coast (Aero)",
-                                "abs(LWS_Standard.LWS_ANGLE) < 5 && brakes.total_pressure_bar < 2 && vd.speed_mps > 5",
+                                "abs(LWS_Standard.LWS_ANGLE) < 5 && brakes.pressure_psi < 3 && vd.speed_mps > 5",
                             ),
-                            ("Braking Only", "brakes.total_pressure_bar > 5"),
+                            ("Braking Only", "brakes.pressure_psi > 5"),
                             ("Moving (v > 5 m/s)", "vd.speed_mps > 5"),
-                            ("High Throttle (> 50%)", "pedal_values.throttle > 50"),
+                            ("High Throttle (> 50%)", "pedals.throttle > 50"),
                             ("Cornering (|Ay| > 0.3g)", "abs(IMU_acceleration.Y_axis) > 0.3"),
                         ] {
                             if ui.button(name).clicked() {

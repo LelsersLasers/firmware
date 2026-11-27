@@ -1,0 +1,151 @@
+{
+  "id": "brakes_controls_tv",
+  "schema_version": 1,
+  "name": "Brakes, Controls & Torque Vectoring",
+  "description": "Braking & VCU controls workspace: Brake Pressure/Command vs Ax with linear fit, Mechanical Brake Power & Cumulative Brake Energy thermal proxies, 4-Corner Wheel Slip, TV Yaw Moment, Commanded vs Actual Torque (1:1), and VCU State Lanes.",
+  "custom_formulas": [],
+  "layout": {
+    "type": "linear",
+    "dir": "horizontal",
+    "shares": [0.56, 0.44],
+    "children": [
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.52, 0.48],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Pressure / Command vs Ax",
+                "x_signal": "brakes.pressure_psi",
+                "y_signal": "vd.ax_filt_g",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "filter_expr": "brakes.pressure_psi > 5"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Mech Power vs Ax (Thermal Proxy)",
+                "x_signal": "vd.ax_filt_g",
+                "y_signal": "brakes.mech_power_kw",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "filter_expr": "vd.ax_filt_g < -0.15"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Pressure vs Brake Power (Thermal Proxy)",
+                "x_signal": "brakes.pressure_psi",
+                "y_signal": "brakes.mech_power_kw",
+                "z_color_signal": "brakes.energy_kj",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "filter_expr": "brakes.pressure_psi > 5"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Commanded vs Actual Torque (1:1)",
+                "x_signal": "powertrain.total_setpoint_torque_nm",
+                "y_signal": "powertrain.total_actual_torque_nm",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "show_unity_line": true
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Brake Pressure, Pedals & Decel vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "brakes.pressure_psi" },
+                  { "signal_id": "pedals.brake" },
+                  { "signal_id": "pedals.regen" },
+                  { "signal_id": "pedals.throttle" },
+                  { "signal_id": "vd.ax_filt_g" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Brake Power & Cumulative Brake Energy vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "brakes.mech_power_kw" },
+                  { "signal_id": "brakes.energy_kj" },
+                  { "signal_id": "battery.power_kw" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.55, 0.45],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "4-Corner Wheel Slip Velocity vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.slip_vel_fl_mps" },
+                  { "signal_id": "vd.slip_vel_fr_mps" },
+                  { "signal_id": "vd.slip_vel_rl_mps" },
+                  { "signal_id": "vd.slip_vel_rr_mps" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "TV Yaw Moment & Yaw Rate vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "powertrain.tv_yaw_moment_nm" },
+                  { "signal_id": "IMU_angular_rate.Z_axis" },
+                  { "signal_id": "LWS_Standard.LWS_ANGLE" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "pane",
+            "widget": "state_lane",
+            "title": "VCU Controls, TV & Brake Fault Lanes",
+            "lanes": [
+              { "signal_id": "main_hb.car_state" },
+              { "signal_id": "vcu_settings.vcu_mode" },
+              { "signal_id": "vcu_settings.is_tv_enabled" },
+              { "signal_id": "vcu_settings.is_regen_enabled" },
+              { "signal_id": "dashboard_fault_sync.APPS_BRAKE" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

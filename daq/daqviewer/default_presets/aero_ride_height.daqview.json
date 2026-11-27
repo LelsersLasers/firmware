@@ -1,18 +1,18 @@
 {
   "id": "aero_ride_height",
   "schema_version": 1,
-  "name": "Aerodynamics — Heave, Roll, Pitch & Ride Height",
-  "description": "Aerodynamics and suspension ride-height analysis across speed and track distance: front/rear heave, roll displacement, damper velocities, and shockpot deflections.",
+  "name": "Aerodynamics — Ride Height, Heave, Pitch & Coastdown",
+  "description": "Aerodynamics validation workspace: Front/Rear Heave and Pitch vs Speed with quadratic v^2 fits, Straight-Line Coastdown decel filter, estimated Downforce/Drag/CdA, Speed Distribution histogram, and Track Map.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
     "dir": "horizontal",
-    "shares": [0.6, 0.4],
+    "shares": [0.58, 0.42],
     "children": [
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.5, 0.5],
+        "shares": [0.52, 0.48],
         "children": [
           {
             "type": "tabs",
@@ -21,35 +21,79 @@
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Front Shockpot vs Ground Speed",
-                "x_signal": "gps_speed_heading.gps_speed",
-                "y_signal": "front_shockpots.left",
-                "z_color_signal": "rear_shockpots.left",
+                "title": "Front Heave vs Speed (v^2 Fit)",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.front_heave_mm",
+                "z_color_signal": "vd.rear_heave_mm",
                 "equal_aspect": false,
-                "show_g_rings": false
+                "show_g_rings": false,
+                "fit_mode": "quadratic"
               },
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Rear Shockpot vs Ground Speed",
-                "x_signal": "gps_speed_heading.gps_speed",
-                "y_signal": "rear_shockpots.left",
-                "z_color_signal": "front_shockpots.left",
+                "title": "Rear Heave vs Speed (v^2 Fit)",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.rear_heave_mm",
+                "z_color_signal": "vd.front_heave_mm",
                 "equal_aspect": false,
-                "show_g_rings": false
+                "show_g_rings": false,
+                "fit_mode": "quadratic"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Pitch Angle vs Speed (v^2 Fit)",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.pitch_angle_deg",
+                "z_color_signal": "IMU_acceleration.X_axis",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "quadratic"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Coastdown Decel vs Speed (Filtered)",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.ax_filt_g",
+                "z_color_signal": "aero.est_cda",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "quadratic",
+                "filter_expr": "abs(LWS_Standard.LWS_ANGLE) < 5 && brakes.pressure_psi < 3 && vd.speed_mps > 5"
               }
             ]
           },
           {
-            "type": "pane",
-            "widget": "scope",
-            "title": "Shockpot Displacements vs Time",
-            "x_mode": "utc_time",
-            "channels": [
-              { "signal_id": "front_shockpots.left" },
-              { "signal_id": "front_shockpots.right" },
-              { "signal_id": "rear_shockpots.left" },
-              { "signal_id": "rear_shockpots.right" }
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Ride Height, Heave & Pitch vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.front_ride_height_mm" },
+                  { "signal_id": "vd.rear_ride_height_mm" },
+                  { "signal_id": "vd.front_heave_mm" },
+                  { "signal_id": "vd.rear_heave_mm" },
+                  { "signal_id": "vd.pitch_angle_deg" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Estimated Aero Downforce, Drag & CdA vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "aero.downforce_n" },
+                  { "signal_id": "aero.drag_n" },
+                  { "signal_id": "aero.est_cda" },
+                  { "signal_id": "vd.speed_mps" }
+                ]
+              }
             ]
           }
         ]
@@ -57,25 +101,41 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.5, 0.5],
+        "shares": [0.48, 0.52],
         "children": [
           {
-            "type": "pane",
-            "widget": "scope",
-            "title": "Roll Displacement & Speed vs Distance",
-            "x_mode": "track_distance",
-            "speed_signal_id": "gps_speed_heading.gps_speed",
-            "channels": [
-              { "signal_id": "vd.front_roll_displacement_mm" },
-              { "signal_id": "vd.rear_roll_displacement_mm" },
-              { "signal_id": "gps_speed_heading.gps_speed" }
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "histogram",
+                "title": "Speed Operating Point Distribution",
+                "signal_id": "vd.speed_mps",
+                "bin_count": 24,
+                "percent_mode": true,
+                "symmetric_zero": false
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Ride Height & Roll vs Distance",
+                "x_mode": "track_distance",
+                "speed_signal_id": "vd.speed_mps",
+                "channels": [
+                  { "signal_id": "vd.front_ride_height_mm" },
+                  { "signal_id": "vd.rear_ride_height_mm" },
+                  { "signal_id": "vd.chassis_roll_deg" },
+                  { "signal_id": "vd.speed_mps" }
+                ]
+              }
             ]
           },
           {
             "type": "pane",
             "widget": "gps_plot",
             "title": "GPS Track Colored by Speed",
-            "color_signal": "gps_speed_heading.gps_speed",
+            "color_signal": "vd.speed_mps",
             "max_distance_meters": 500.0
           }
         ]

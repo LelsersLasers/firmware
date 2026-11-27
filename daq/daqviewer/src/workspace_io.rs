@@ -16,16 +16,28 @@ pub const DEFAULT_WORKSPACE_PRESET_FILES: &[(&str, &str)] = &[
         include_str!("../default_presets/vd_handling_suspension.daqview.json"),
     ),
     (
+        "tires_load_transfer",
+        include_str!("../default_presets/tires_load_transfer.daqview.json"),
+    ),
+    (
+        "driver_lap_analysis",
+        include_str!("../default_presets/driver_lap_analysis.daqview.json"),
+    ),
+    (
+        "aero_ride_height",
+        include_str!("../default_presets/aero_ride_height.daqview.json"),
+    ),
+    (
+        "brakes_controls_tv",
+        include_str!("../default_presets/brakes_controls_tv.daqview.json"),
+    ),
+    (
         "powertrain_accumulator",
         include_str!("../default_presets/powertrain_accumulator.daqview.json"),
     ),
     (
         "thermals_cooling",
         include_str!("../default_presets/thermals_cooling.daqview.json"),
-    ),
-    (
-        "aero_ride_height",
-        include_str!("../default_presets/aero_ride_height.daqview.json"),
     ),
     (
         "sensors_controls",
