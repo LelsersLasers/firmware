@@ -14,8 +14,8 @@ const STATE_PALETTE: [eframe::egui::Color32; 8] = [
 pub const STANDARD_VEHICLE_STATE_LANES: &[(&str, &str)] = &[
     ("main_hb.car_state", "Car State"),
     ("main_hb_amk.precharge_state", "Precharge State"),
-    ("vcu_driver_request.vcu_mode", "VCU Mode"),
     ("inva_diagnostics.amk_state", "Inverter A State"),
+    ("dashboard_fault_sync.APPS_BRAKE", "Fault: APPS/Brake"),
     ("a_box_fault_sync.IMD", "Fault: IMD"),
     ("a_box_fault_sync.PACK_OVERTEMP", "Fault: Pack Overtemp"),
 ];

@@ -72,10 +72,32 @@ pub struct SectionStats {
     pub min: f64,
     pub max: f64,
     pub avg: f64,
+    pub rms: f64,
+    pub std_dev: f64,
     pub sum: f64,
     pub delta: f64,
     pub integral: f64,
     pub count: usize,
+}
+
+pub const LAP_TIME_DELTA_SIGNAL: &str = "lap.time_delta_s";
+pub const LAP_VEL_DELTA_SIGNAL: &str = "lap.vel_delta_mps";
+pub const LAP_ENERGY_DELTA_SIGNAL: &str = "lap.energy_delta_wh";
+
+pub fn is_lap_delta_signal(signal_id: &str) -> bool {
+    matches!(
+        signal_id.trim(),
+        LAP_TIME_DELTA_SIGNAL | LAP_VEL_DELTA_SIGNAL | LAP_ENERGY_DELTA_SIGNAL
+    )
+}
+
+pub fn lap_delta_unit(signal_id: &str) -> Option<&'static str> {
+    match signal_id.trim() {
+        "lap.time_delta_s" => Some("s"),
+        "lap.vel_delta_mps" => Some("m/s"),
+        "lap.energy_delta_wh" => Some("Wh"),
+        _ => None,
+    }
 }
 
 pub(super) fn compute_section_stats(timestamps_ms: &[i64], values: &[f64]) -> Option<SectionStats> {
@@ -83,6 +105,7 @@ pub(super) fn compute_section_stats(timestamps_ms: &[i64], values: &[f64]) -> Op
     let mut min_v = f64::INFINITY;
     let mut max_v = f64::NEG_INFINITY;
     let mut sum_v = 0.0;
+    let mut sum_sq = 0.0;
     let mut count = 0usize;
     let mut first_v = None;
     let mut last_v = 0.0;
@@ -96,6 +119,7 @@ pub(super) fn compute_section_stats(timestamps_ms: &[i64], values: &[f64]) -> Op
             min_v = min_v.min(v);
             max_v = max_v.max(v);
             sum_v += v;
+            sum_sq += v * v;
             count += 1;
             if first_v.is_none() {
                 first_v = Some(v);
@@ -112,10 +136,16 @@ pub(super) fn compute_section_stats(timestamps_ms: &[i64], values: &[f64]) -> Op
     }
 
     let first = first_v?;
+    let avg = sum_v / (count as f64);
+    let rms = (sum_sq / (count as f64)).max(0.0).sqrt();
+    let var = ((sum_sq / (count as f64)) - avg * avg).max(0.0);
+    let std_dev = var.sqrt();
     Some(SectionStats {
         min: min_v,
         max: max_v,
-        avg: sum_v / (count as f64),
+        avg,
+        rms,
+        std_dev,
         sum: sum_v,
         delta: last_v - first,
         integral,
@@ -240,6 +270,7 @@ struct CachedScopeData {
     primary_max: f64,
     max_x_bound: f64,
     primary_distance_lookup: Option<(i64, Vec<i64>, Vec<f64>)>,
+    comparison_distance_lookups: Vec<(i64, i64, Vec<i64>, Vec<f64>)>,
     channel_minmax_mean: Vec<Option<(f64, f64, f64)>>,
     channel_cursor_lookups: Vec<ChannelCursorLookup>,
     mapped_traces: Vec<PreparedTrace>,
@@ -668,6 +699,16 @@ impl Scope {
             let mut raw_traces: Vec<PreparedTrace> = Vec::new();
             let mut max_x_bound = duration_s;
             let mut primary_distance_lookup: Option<(i64, Vec<i64>, Vec<f64>)> = None;
+            let mut comparison_distance_lookups: Vec<(i64, i64, Vec<i64>, Vec<f64>)> = Vec::new();
+
+            // Resolve missing units for virtual lap delta channels (`lap.time_delta_s`, etc.)
+            for ch in &mut self.channels {
+                if ch.unit.is_empty()
+                    && let Some(u) = lap_delta_unit(&ch.signal_id)
+                {
+                    ch.unit = u.to_owned();
+                }
+            }
 
             if is_comparison {
                 max_x_bound = 0.001;
@@ -677,6 +718,64 @@ impl Scope {
                     egui_plot::LineStyle::dotted_dense(),
                     egui_plot::LineStyle::dashed_loose(),
                 ];
+
+                if self.x_axis_mode == ScopeXAxisMode::TrackDistance {
+                    for ann in &comparison_annotations {
+                        let ann_start_ms = ann.start_utc_ms;
+                        let ann_end_ms = ann
+                            .end_utc_ms
+                            .unwrap_or(ann.start_utc_ms + 30_000)
+                            .max(ann.start_utc_ms + 1_000);
+                        let ann_res = daqcore::router::Resolution::for_window_ms(
+                            (ann_end_ms - ann_start_ms).max(1),
+                            width_px,
+                        );
+                        let spd_dist = view.query_signal_vs_distance(
+                            &self.speed_signal_id,
+                            &self.speed_signal_id,
+                            ann_start_ms..=ann_end_ms,
+                            ann_res,
+                        );
+                        if !spd_dist.distances_m.is_empty() {
+                            max_x_bound = max_x_bound.max(spd_dist.total_distance_m().max(1.0));
+                            if primary_distance_lookup.is_none() {
+                                primary_distance_lookup = Some((
+                                    ann_start_ms,
+                                    spd_dist.timestamps_ms.clone(),
+                                    spd_dist.distances_m.clone(),
+                                ));
+                            }
+                            comparison_distance_lookups.push((
+                                ann_start_ms,
+                                ann_end_ms,
+                                spd_dist.timestamps_ms,
+                                spd_dist.distances_m,
+                            ));
+                        }
+                    }
+                }
+
+                // Precompute reference speed/power once if any channel requests a virtual `lap.*` delta
+                let has_lap_delta = self
+                    .channels
+                    .iter()
+                    .any(|ch| is_lap_delta_signal(&ch.signal_id));
+                let ref_ann = &comparison_annotations[0];
+                let ref_start_ms = ref_ann.start_utc_ms;
+                let ref_end_ms = ref_ann
+                    .end_utc_ms
+                    .unwrap_or(ref_ann.start_utc_ms + 30_000)
+                    .max(ref_ann.start_utc_ms + 1_000);
+                let ref_res = daqcore::router::Resolution::for_window_ms(
+                    (ref_end_ms - ref_start_ms).max(1),
+                    width_px,
+                );
+                let ref_speed_series = has_lap_delta.then(|| {
+                    view.query_signal_range(&self.speed_signal_id, ref_start_ms..=ref_end_ms, ref_res)
+                });
+                let ref_power_series = has_lap_delta.then(|| {
+                    view.query_signal_range("battery.power_kw", ref_start_ms..=ref_end_ms, ref_res)
+                });
 
                 for (ch_idx, ch) in self.channels.iter().enumerate() {
                     let unit_idx = channel_unit_group[ch_idx];
@@ -697,6 +796,74 @@ impl Scope {
                         );
                         let style = line_styles[lap_idx % line_styles.len()];
                         let trace_color = ch.color;
+
+                        if is_lap_delta_signal(&ch.signal_id)
+                            && self.x_axis_mode == ScopeXAxisMode::TrackDistance
+                        {
+                            let mut pts: Vec<[f64; 2]> = Vec::new();
+                            let mut lap_dist_m = 1.0_f64;
+                            if let Some(ref_spd) = ref_speed_series.as_ref() {
+                                if lap_idx == 0 {
+                                    let d = daqcore::analysis::compute_distance_axis(
+                                        ref_spd,
+                                        ref_start_ms..=ref_end_ms,
+                                    );
+                                    lap_dist_m = d.last().copied().unwrap_or(1.0).max(1.0);
+                                    pts.push([0.0, 0.0]);
+                                    pts.push([lap_dist_m, 0.0]);
+                                } else {
+                                    let cmp_spd = view.query_signal_range(
+                                        &self.speed_signal_id,
+                                        ann_start_ms..=ann_end_ms,
+                                        ann_res,
+                                    );
+                                    let cmp_pwr = view.query_signal_range(
+                                        "battery.power_kw",
+                                        ann_start_ms..=ann_end_ms,
+                                        ann_res,
+                                    );
+                                    let delta = daqcore::analysis::compute_lap_delta(
+                                        ref_spd,
+                                        ref_power_series.as_ref(),
+                                        ref_start_ms..=ref_end_ms,
+                                        &cmp_spd,
+                                        Some(&cmp_pwr),
+                                        ann_start_ms..=ann_end_ms,
+                                        2.0,
+                                    );
+                                    lap_dist_m =
+                                        delta.distances_m.last().copied().unwrap_or(1.0).max(1.0);
+                                    let y_vals: &[f64] = match ch.signal_id.as_str() {
+                                        "lap.time_delta_s" => &delta.time_delta_s,
+                                        "lap.vel_delta_mps" => &delta.vel_delta_mps,
+                                        _ => &delta.energy_delta_wh,
+                                    };
+                                    for (&d, &v) in delta.distances_m.iter().zip(y_vals.iter()) {
+                                        if v.is_finite() {
+                                            ch_min = ch_min.min(v);
+                                            ch_max = ch_max.max(v);
+                                            ch_sum += v;
+                                            ch_cnt += 1;
+                                            pts.push([d, v]);
+                                        }
+                                    }
+                                }
+                            }
+                            max_x_bound = max_x_bound.max(lap_dist_m);
+                            let decimated = workspace_view::decimate(&pts, pixels);
+                            raw_traces.push(PreparedTrace {
+                                name: format!(
+                                    "{} — {} ({:.0}m)",
+                                    ch.signal_id, ann.name, lap_dist_m
+                                ),
+                                unit_idx,
+                                color: trace_color,
+                                style,
+                                mean_points: decimated,
+                                envelope_bands: Vec::new(),
+                            });
+                            continue;
+                        }
 
                         if self.x_axis_mode == ScopeXAxisMode::TrackDistance {
                             let dist_series = view.query_signal_vs_distance(
@@ -843,6 +1010,22 @@ impl Scope {
                         envelope_bands: Vec::new(),
                     });
                 }
+                if primary_distance_lookup.is_none() {
+                    let spd_dist = view.query_signal_vs_distance(
+                        &self.speed_signal_id,
+                        &self.speed_signal_id,
+                        start_ms..=end_ms,
+                        resolution,
+                    );
+                    if !spd_dist.distances_m.is_empty() {
+                        max_x_bound = max_x_bound.max(spd_dist.total_distance_m().max(1.0));
+                        primary_distance_lookup = Some((
+                            start_ms,
+                            spd_dist.timestamps_ms,
+                            spd_dist.distances_m,
+                        ));
+                    }
+                }
             } else {
                 for (ch_idx, ch) in self.channels.iter().enumerate() {
                     let unit_idx = channel_unit_group[ch_idx];
@@ -950,6 +1133,7 @@ impl Scope {
                 primary_max,
                 max_x_bound,
                 primary_distance_lookup,
+                comparison_distance_lookups,
                 channel_minmax_mean,
                 channel_cursor_lookups,
                 mapped_traces,
@@ -1111,6 +1295,75 @@ impl Scope {
                             ui.close();
                         }
                         ui.separator();
+                        ui.menu_button("Lap Delta Channels", |ui| {
+                            for (sig_id, label) in [
+                                (LAP_TIME_DELTA_SIGNAL, "Time Delta (s)"),
+                                (LAP_VEL_DELTA_SIGNAL, "Velocity Delta (m/s)"),
+                                (LAP_ENERGY_DELTA_SIGNAL, "Energy Delta (Wh)"),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    if !self.channels.iter().any(|c| c.signal_id == sig_id) {
+                                        let color = CHANNEL_PALETTE
+                                            [self.channels.len() % CHANNEL_PALETTE.len()];
+                                        let unit = lap_delta_unit(sig_id).unwrap_or("").to_owned();
+                                        self.channels.push(ScopeChannel {
+                                            signal_id: sig_id.to_owned(),
+                                            label: label.to_owned(),
+                                            unit,
+                                            color,
+                                            key: None,
+                                            is_derived: true,
+                                        });
+                                        self.refresh_title();
+                                    }
+                                    self.x_axis_mode = ScopeXAxisMode::TrackDistance;
+                                    if self.speed_signal_id.is_empty() {
+                                        self.speed_signal_id = view.resolve_default_speed_signal();
+                                    }
+                                    self.cached_data = None;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("Reference Lines", |ui| {
+                            const PRESET_LINES: [(&str, f64, &str, [u8; 3]); 6] = [
+                                ("80 kW FSAE Limit", 80.0, "kW", [239, 68, 68]),
+                                ("75 kW VCU Soft Limit", 75.0, "kW", [245, 158, 11]),
+                                ("60 C Pack Limit", 60.0, "C", [239, 68, 68]),
+                                ("115 C IGBT Derate", 115.0, "C", [245, 158, 11]),
+                                ("50% Overload Derate", 50.0, "%", [245, 158, 11]),
+                                ("0.0 Zero Line", 0.0, "", [148, 163, 184]),
+                            ];
+                            for (label, value, unit, color_rgb) in PRESET_LINES {
+                                let exists = self.config.reference_lines.iter().any(|r| {
+                                    r.label == label && (r.value - value).abs() < 1e-6
+                                });
+                                if ui.selectable_label(exists, label).clicked() {
+                                    if exists {
+                                        self.config.reference_lines.retain(|r| {
+                                            !(r.label == label && (r.value - value).abs() < 1e-6)
+                                        });
+                                    } else {
+                                        self.config.reference_lines.push(
+                                            ui::scope_settings::ReferenceLineSpec {
+                                                value,
+                                                label: label.to_owned(),
+                                                color_rgb,
+                                                unit: unit.to_owned(),
+                                            },
+                                        );
+                                    }
+                                    ui.close();
+                                }
+                            }
+                            if !self.config.reference_lines.is_empty() {
+                                ui.separator();
+                                if ui.button("Clear All Reference Lines").clicked() {
+                                    self.config.reference_lines.clear();
+                                    ui.close();
+                                }
+                            }
+                        });
                         ui.checkbox(&mut self.show_inline_stats, "Show values & statistics");
                         ui.menu_button("Cursors", |ui| {
                             for (slot, label) in [(0, "Set A"), (1, "Set B")] {
@@ -1129,6 +1382,12 @@ impl Scope {
                             && ui.button("Reset Y-Axis Zoom").clicked()
                         {
                             self.y_bounds_override = None;
+                            ui.close();
+                        }
+                        if ui.button("Copy SVG Snapshot").clicked() {
+                            if let Some(svg) = self.export_svg() {
+                                ui.ctx().copy_text(svg);
+                            }
                             ui.close();
                         }
                         if ui.button("Export CSV…").clicked() {
@@ -1180,6 +1439,153 @@ impl Scope {
         self.show_channel_selector(ui.ctx(), view);
         response
     }
+
+    /// Export the currently plotted scope traces and reference lines as a standalone SVG string
+    /// (suitable for pasting directly into Design Finals reports, docs, or slide decks).
+    pub fn export_svg(&self) -> Option<String> {
+        let cached = self.cached_data.as_ref()?;
+        if cached.mapped_traces.is_empty() {
+            return None;
+        }
+        let width = 960.0_f64;
+        let height = 420.0_f64;
+        let pad_l = 64.0_f64;
+        let pad_r = 24.0_f64;
+        let pad_t = 36.0_f64;
+        let pad_b = 48.0_f64;
+        let plot_w = width - pad_l - pad_r;
+        let plot_h = height - pad_t - pad_b;
+
+        let x_max = cached.max_x_bound.max(1e-6);
+        let (y_min, y_max) = self
+            .y_bounds_override
+            .unwrap_or((cached.primary_min, cached.primary_max));
+        let y_span = (y_max - y_min).abs().max(1e-6);
+
+        let sx = |x: f64| pad_l + (x / x_max).clamp(0.0, 1.0) * plot_w;
+        let sy = |y: f64| pad_t + (1.0 - (y - y_min) / y_span).clamp(0.0, 1.0) * plot_h;
+
+        let mut svg = String::with_capacity(8192);
+        svg.push_str(&format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" font-family=\"ui-monospace, SFMono-Regular, Menlo, monospace\">\n"
+        ));
+        svg.push_str(&format!(
+            "  <rect width=\"{width}\" height=\"{height}\" fill=\"#ffffff\"/>\n"
+        ));
+        svg.push_str(&format!(
+            "  <text x=\"{pad_l}\" y=\"22\" font-size=\"13\" font-weight=\"600\" fill=\"#0f172a\">{}</text>\n",
+            escape_svg_text(&self.title)
+        ));
+        svg.push_str(&format!(
+            "  <rect x=\"{pad_l}\" y=\"{pad_t}\" width=\"{plot_w}\" height=\"{plot_h}\" fill=\"#f8fafc\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>\n"
+        ));
+        for i in 1..5 {
+            let frac = i as f64 / 5.0;
+            let gx = pad_l + frac * plot_w;
+            let gy = pad_t + frac * plot_h;
+            svg.push_str(&format!(
+                "  <line x1=\"{gx:.1}\" y1=\"{pad_t}\" x2=\"{gx:.1}\" y2=\"{:.1}\" stroke=\"#e2e8f0\" stroke-width=\"1\"/>\n",
+                pad_t + plot_h
+            ));
+            svg.push_str(&format!(
+                "  <line x1=\"{pad_l}\" y1=\"{gy:.1}\" x2=\"{:.1}\" y2=\"{gy:.1}\" stroke=\"#e2e8f0\" stroke-width=\"1\"/>\n",
+                pad_l + plot_w
+            ));
+        }
+
+        // Reference limit lines
+        for ref_line in &self.config.reference_lines {
+            if !ref_line.value.is_finite() {
+                continue;
+            }
+            let unit_idx = if ref_line.unit.trim().is_empty() {
+                0
+            } else {
+                cached
+                    .unit_groups
+                    .iter()
+                    .position(|g| {
+                        g.ends_with(&format!("|{}", ref_line.unit.trim()))
+                            || g.ends_with(&format!(":{}", ref_line.unit.trim()))
+                    })
+                    .unwrap_or(0)
+            };
+            if let Some(tf) = cached.unit_transforms.get(unit_idx) {
+                let y_px = sy(tf.phys_to_plot(ref_line.value));
+                let [r, g, b] = ref_line.color_rgb;
+                svg.push_str(&format!(
+                    "  <line x1=\"{pad_l}\" y1=\"{y_px:.1}\" x2=\"{:.1}\" y2=\"{y_px:.1}\" stroke=\"rgb({r},{g},{b})\" stroke-width=\"1.2\" stroke-dasharray=\"6,4\"/>\n",
+                    pad_l + plot_w
+                ));
+                if !ref_line.label.trim().is_empty() {
+                    svg.push_str(&format!(
+                        "  <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" text-anchor=\"end\" fill=\"rgb({r},{g},{b})\">{}</text>\n",
+                        pad_l + plot_w - 4.0,
+                        (y_px - 3.0).max(pad_t + 10.0),
+                        escape_svg_text(&ref_line.label)
+                    ));
+                }
+            }
+        }
+
+        // Traces (splitting on NaN gap breaks)
+        for trace in &cached.mapped_traces {
+            let [r, g, b, _] = trace.color.to_array();
+            let mut seg = String::new();
+            let flush = |svg: &mut String, seg: &mut String| {
+                if !seg.is_empty() {
+                    svg.push_str(&format!(
+                        "  <polyline fill=\"none\" stroke=\"rgb({r},{g},{b})\" stroke-width=\"1.6\" points=\"{seg}\"/>\n"
+                    ));
+                    seg.clear();
+                }
+            };
+            for &[x, y] in &trace.mean_points {
+                if x.is_finite() && y.is_finite() {
+                    if !seg.is_empty() {
+                        seg.push(' ');
+                    }
+                    seg.push_str(&format!("{:.1},{:.1}", sx(x), sy(y)));
+                } else {
+                    flush(&mut svg, &mut seg);
+                }
+            }
+            flush(&mut svg, &mut seg);
+        }
+
+        // Axis labels & compact legend
+        let x_label = self.x_axis_mode.label();
+        svg.push_str(&format!(
+            "  <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"middle\" fill=\"#334155\">{x_label} (0 .. {x_max:.1})</text>\n",
+            pad_l + plot_w * 0.5,
+            height - 12.0
+        ));
+        let mut lx = pad_l;
+        for trace in cached.mapped_traces.iter().take(6) {
+            let [r, g, b, _] = trace.color.to_array();
+            svg.push_str(&format!(
+                "  <rect x=\"{lx:.1}\" y=\"{:.1}\" width=\"10\" height=\"3\" fill=\"rgb({r},{g},{b})\"/>\n",
+                height - 30.0
+            ));
+            svg.push_str(&format!(
+                "  <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"10\" fill=\"#0f172a\">{}</text>\n",
+                lx + 14.0,
+                height - 26.0,
+                escape_svg_text(&trace.name)
+            ));
+            lx += (trace.name.len() as f64 * 6.4 + 28.0).min(180.0);
+        }
+        svg.push_str("</svg>\n");
+        Some(svg)
+    }
+}
+
+fn escape_svg_text(input: &str) -> String {
+    input
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 #[derive(Clone)]
@@ -2029,5 +2435,250 @@ mod tests {
             "1 Hz fallback envelope must not have NaN breaks when window < 900s: {fb_pts:?}"
         );
         assert_eq!(fb_quads.len(), 9);
+    }
+
+    #[test]
+    fn section_stats_computes_rms_std_dev_and_delta_accurately() {
+        // Values [-2, 0, 2, 4]: mean = 1.0, sum_sq = 4+0+4+16 = 24 -> rms = sqrt(6)
+        // variance = ((9+1+1+9)/4) = 5.0 -> std_dev = sqrt(5)
+        let ts = [0, 100, 200, 300];
+        let vals = [-2.0, 0.0, 2.0, 4.0];
+        let st = compute_section_stats(&ts, &vals).expect("stats");
+        assert_eq!(st.count, 4);
+        assert!((st.avg - 1.0).abs() < 1e-9);
+        assert!((st.rms - 6.0_f64.sqrt()).abs() < 1e-9);
+        assert!((st.std_dev - 5.0_f64.sqrt()).abs() < 1e-9);
+        assert!((st.delta - 6.0).abs() < 1e-9);
+        assert!((st.sum - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn lap_delta_helpers_and_reference_line_serde_roundtrip() {
+        assert!(is_lap_delta_signal(LAP_TIME_DELTA_SIGNAL));
+        assert!(is_lap_delta_signal(LAP_VEL_DELTA_SIGNAL));
+        assert!(is_lap_delta_signal(LAP_ENERGY_DELTA_SIGNAL));
+        assert!(!is_lap_delta_signal("battery.power_kw"));
+        assert_eq!(lap_delta_unit(LAP_TIME_DELTA_SIGNAL), Some("s"));
+        assert_eq!(lap_delta_unit(LAP_VEL_DELTA_SIGNAL), Some("m/s"));
+        assert_eq!(lap_delta_unit(LAP_ENERGY_DELTA_SIGNAL), Some("Wh"));
+
+        let mut cfg = ui::scope_settings::ScopeConfig::default();
+        cfg.reference_lines.push(ui::scope_settings::ReferenceLineSpec {
+            value: 80.0,
+            label: "80 kW Limit".to_owned(),
+            color_rgb: [239, 68, 68],
+            unit: "kW".to_owned(),
+        });
+        let json = serde_json::to_string(&cfg).expect("serialize");
+        let parsed: ui::scope_settings::ScopeConfig =
+            serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed.reference_lines.len(), 1);
+        assert_eq!(parsed.reference_lines[0].label, "80 kW Limit");
+        assert!((parsed.reference_lines[0].value - 80.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn track_distance_comparison_mode_populates_lookups_and_scrubs_playhead() {
+        use daqcore::{
+            frame::{FrameKind, ParsedFrame},
+            superdbc::database::Database,
+        };
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+
+        let db_json = r#"{
+          "content_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "versions": { "schema_version": "1.1", "hash": "test_dist_cmp" },
+          "buses": {
+            "VCAN": {
+              "bus_id": 0,
+              "baud_rate": 500000,
+              "nodes": [],
+              "messages": [
+                {
+                  "id": 256,
+                  "is_extended_id": false,
+                  "message_name": "gps_speed_heading",
+                  "transmitter": "GPS",
+                  "receivers": ["MAIN_MODULE"],
+                  "length_bytes": 4,
+                  "nominal_period_ms": 100,
+                  "priority": 2,
+                  "description": "",
+                  "signals": [
+                    {
+                      "signal_name": "gps_speed",
+                      "description": "",
+                      "data_type": "unsigned",
+                      "raw_type": "unsigned",
+                      "start_bit": 0,
+                      "bit_length": 16,
+                      "byte_order": "little_endian",
+                      "scale": 0.1,
+                      "offset": 0.0,
+                      "limits": null,
+                      "unit": "m/s",
+                      "choices": null,
+                      "display_format": null
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }"#;
+        let db = Database::from_json(db_json).expect("parse test db");
+        let base_ms = 1_788_719_700_000;
+        let mut router = daqcore::router::VirtualTimelineRouter::live(
+            daqcore::time::Time::from_unix_millis(base_ms + 30_000),
+            30.0,
+        )
+        .expect("live router");
+
+        // Ingest 30 seconds of 10 m/s speed samples
+        for i in 0..=300 {
+            let ts = base_ms + i * 100;
+            let payload = db
+                .encode(0, 256, &[("gps_speed", 10.0)])
+                .expect("encode speed");
+            let decoded = db.decode(0, 256, &payload).ok();
+            router.ingest_frame(ParsedFrame {
+                timestamp: daqcore::time::Time::from_unix_millis(ts),
+                bus_id: 0,
+                kind: FrameKind::Data,
+                dlc: payload.len() as u8,
+                identity: 256,
+                raw_bytes: payload,
+                decoded,
+            });
+        }
+
+        // Add two 10s lap annotations and enable comparison mode
+        let lap1 = daqcore::storage::Annotation {
+            id: "auto_lap_1".to_owned(),
+            track_day_id: "day".to_owned(),
+            start_utc_ms: base_ms,
+            end_utc_ms: Some(base_ms + 10_000),
+            name: "Lap 1".to_owned(),
+            category: "lap".to_owned(),
+            notes: String::new(),
+            color: "#0ea5e9".to_owned(),
+            author: "test".to_owned(),
+            source: "auto".to_owned(),
+            updated_at_ms: base_ms,
+            deleted: false,
+        };
+        let lap2 = daqcore::storage::Annotation {
+            id: "auto_lap_2".to_owned(),
+            track_day_id: "day".to_owned(),
+            start_utc_ms: base_ms + 12_000,
+            end_utc_ms: Some(base_ms + 22_000),
+            name: "Lap 2".to_owned(),
+            category: "lap".to_owned(),
+            notes: String::new(),
+            color: "#10b981".to_owned(),
+            author: "test".to_owned(),
+            source: "auto".to_owned(),
+            updated_at_ms: base_ms,
+            deleted: false,
+        };
+        let _ = router.upsert_annotation(&lap1);
+        let _ = router.upsert_annotation(&lap2);
+        router.timeline_mut().toggle_comparison_annotation(
+            lap1.id.clone(),
+            lap1.start_utc_ms,
+            lap1.end_utc_ms,
+        );
+        router.timeline_mut().toggle_comparison_annotation(
+            lap2.id.clone(),
+            lap2.start_utc_ms,
+            lap2.end_utc_ms,
+        );
+        router
+            .timeline_mut()
+            .set_setpoint(daqcore::time::Time::from_unix_millis(base_ms + 4_000));
+
+        // Even a virtual lap-delta-only scope must populate `primary_distance_lookup`
+        // and `comparison_distance_lookups` and allow click-to-scrub in TrackDistance mode.
+        let mut delta_scope = Scope::new_multi(
+            1,
+            "Lap Time Delta vs Distance",
+            vec![(
+                "lap.time_delta_s".to_owned(),
+                "time_delta_s".to_owned(),
+                "s".to_owned(),
+            )],
+        );
+        delta_scope.x_axis_mode = ScopeXAxisMode::TrackDistance;
+        delta_scope.speed_signal_id = "gps_speed_heading.gps_speed".to_owned();
+
+        let ctx = egui::Context::default();
+        ui::theme::store_theme(&ctx, ui::theme::ThemeSelection::default().get_colors());
+
+        let view = workspace_view::WorkspaceDataView::new(&router);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = delta_scope.show(ui, &view);
+                });
+            },
+        );
+
+        let cached = delta_scope.cached_data.as_ref().expect("cached scope data");
+        assert!(
+            cached.primary_distance_lookup.is_some(),
+            "Lap delta scope must populate primary_distance_lookup in TrackDistance compare mode"
+        );
+        assert_eq!(cached.comparison_distance_lookups.len(), 2);
+
+        let frame = delta_scope.plot_frames[0];
+        let click_pos = frame.center();
+        let mut scrubbed_ms = None;
+        for events in [
+            vec![Event::PointerMoved(click_pos)],
+            vec![Event::PointerButton {
+                pos: click_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            vec![Event::PointerButton {
+                pos: click_pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            let step_view = workspace_view::WorkspaceDataView::new(&router);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 300.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = delta_scope.show(ui, &step_view);
+                    });
+                },
+            );
+            if let Some(req) = step_view.requested_setpoint_utc_ms() {
+                scrubbed_ms = Some(req);
+            }
+        }
+        let target_ms = scrubbed_ms.expect("clicking distance comparison scope scrubs playhead");
+        assert!(
+            target_ms >= base_ms + 3_000 && target_ms <= base_ms + 7_000,
+            "expected scrubbed timestamp near mid-lap, got {target_ms} (base={base_ms})"
+        );
     }
 }

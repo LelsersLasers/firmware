@@ -12,10 +12,99 @@ pub struct AnnotationDraft {
     pub category: String,
     pub name: String,
     pub color: String,
+    pub driver: String,
+    pub test_type: String,
+    pub setup_notes: String,
+    pub weather_track: String,
+    pub driver_feedback: String,
     pub notes: String,
     pub author: String,
     pub source: String,
     pub min_updated_at_ms: i64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParsedRunMetadata {
+    driver: String,
+    test_type: String,
+    setup_notes: String,
+    weather_track: String,
+    driver_feedback: String,
+    body_notes: String,
+}
+
+fn parse_run_metadata_notes(raw: &str) -> ParsedRunMetadata {
+    let mut out = ParsedRunMetadata::default();
+    let mut remaining_lines: Vec<&str> = Vec::new();
+    let mut in_header = true;
+    for line in raw.lines() {
+        if in_header {
+            let trimmed = line.trim();
+            if trimmed == "---" {
+                in_header = false;
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("Driver:") {
+                out.driver = v.trim().to_owned();
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("Test:") {
+                out.test_type = v.trim().to_owned();
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("Setup:") {
+                out.setup_notes = v.trim().to_owned();
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("Weather:") {
+                out.weather_track = v.trim().to_owned();
+                continue;
+            }
+            if let Some(v) = line.strip_prefix("Feedback:") {
+                out.driver_feedback = v.trim().to_owned();
+                continue;
+            }
+            in_header = false;
+        }
+        remaining_lines.push(line);
+    }
+    out.body_notes = remaining_lines.join("\n").trim().to_owned();
+    out
+}
+
+fn format_run_metadata_notes(
+    driver: &str,
+    test_type: &str,
+    setup_notes: &str,
+    weather_track: &str,
+    driver_feedback: &str,
+    body_notes: &str,
+) -> String {
+    let mut header: Vec<String> = Vec::new();
+    if !driver.trim().is_empty() {
+        header.push(format!("Driver: {}", driver.trim()));
+    }
+    if !test_type.trim().is_empty() {
+        header.push(format!("Test: {}", test_type.trim()));
+    }
+    if !setup_notes.trim().is_empty() {
+        header.push(format!("Setup: {}", setup_notes.trim()));
+    }
+    if !weather_track.trim().is_empty() {
+        header.push(format!("Weather: {}", weather_track.trim()));
+    }
+    if !driver_feedback.trim().is_empty() {
+        header.push(format!("Feedback: {}", driver_feedback.trim()));
+    }
+    let body = body_notes.trim();
+    if header.is_empty() {
+        return body.to_owned();
+    }
+    if body.is_empty() {
+        header.join("\n")
+    } else {
+        format!("{}\n---\n{body}", header.join("\n"))
+    }
 }
 
 fn resolve_track_day_id_for_span(
@@ -78,6 +167,11 @@ impl AnnotationDraft {
                 "Run 1".to_owned()
             },
             color: "#38BDF8".to_owned(),
+            driver: String::new(),
+            test_type: String::new(),
+            setup_notes: String::new(),
+            weather_track: String::new(),
+            driver_feedback: String::new(),
             notes: String::new(),
             author: "user".to_owned(),
             source: "manual".to_owned(),
@@ -93,6 +187,7 @@ impl AnnotationDraft {
             } else {
                 ann.author.clone()
             };
+        let parsed = parse_run_metadata_notes(&ann.notes);
         Self {
             id: ann.id.clone(),
             is_new: false,
@@ -103,7 +198,12 @@ impl AnnotationDraft {
             category: ann.category.clone(),
             name: ann.name.clone(),
             color: ann.color.clone(),
-            notes: ann.notes.clone(),
+            driver: parsed.driver,
+            test_type: parsed.test_type,
+            setup_notes: parsed.setup_notes,
+            weather_track: parsed.weather_track,
+            driver_feedback: parsed.driver_feedback,
+            notes: parsed.body_notes,
             author,
             source: "manual".to_owned(),
             min_updated_at_ms: ann.updated_at_ms,
@@ -123,6 +223,14 @@ impl AnnotationDraft {
             } else {
                 self.author
             };
+        let formatted_notes = format_run_metadata_notes(
+            &self.driver,
+            &self.test_type,
+            &self.setup_notes,
+            &self.weather_track,
+            &self.driver_feedback,
+            &self.notes,
+        );
         daqcore::storage::Annotation {
             id: self.id,
             track_day_id: self.track_day_id,
@@ -137,7 +245,7 @@ impl AnnotationDraft {
             end_utc_ms,
             author,
             source: "manual".to_owned(),
-            notes: self.notes,
+            notes: formatted_notes,
             updated_at_ms: updated_at_ms.max(self.min_updated_at_ms),
             deleted: false,
         }
@@ -2607,6 +2715,69 @@ pub fn show_annotation_editor_modal(
                 });
             }
 
+            eframe::egui::CollapsingHeader::new("Run Log Metadata (Driver / Setup / Weather)")
+                .default_open(
+                    !draft.driver.is_empty()
+                        || !draft.test_type.is_empty()
+                        || !draft.setup_notes.is_empty()
+                        || !draft.weather_track.is_empty()
+                        || !draft.driver_feedback.is_empty(),
+                )
+                .show(ui, |ui| {
+                    eframe::egui::Grid::new("annotation_run_meta_grid")
+                        .num_columns(2)
+                        .spacing([8.0, 4.0])
+                        .show(ui, |ui| {
+                            ui.label("Driver:");
+                            ui.add(
+                                eframe::egui::TextEdit::singleline(&mut draft.driver)
+                                    .desired_width(220.0)
+                                    .hint_text("Driver name"),
+                            );
+                            ui.end_row();
+
+                            ui.label("Test Type:");
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    eframe::egui::TextEdit::singleline(&mut draft.test_type)
+                                        .desired_width(140.0)
+                                        .hint_text("Skidpad / AutoX / Accel / Coastdown"),
+                                );
+                                for preset in ["Skidpad", "AutoX", "Accel", "Endurance", "Coastdown"]
+                                {
+                                    if ui.small_button(preset).clicked() {
+                                        draft.test_type = preset.to_owned();
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
+                            ui.label("Setup:");
+                            ui.add(
+                                eframe::egui::TextEdit::singleline(&mut draft.setup_notes)
+                                    .desired_width(220.0)
+                                    .hint_text("ARB, wing angle, tire psi, TV gain..."),
+                            );
+                            ui.end_row();
+
+                            ui.label("Weather / Track:");
+                            ui.add(
+                                eframe::egui::TextEdit::singleline(&mut draft.weather_track)
+                                    .desired_width(220.0)
+                                    .hint_text("e.g. 24C ambient, dry asphalt, 10 mph wind"),
+                            );
+                            ui.end_row();
+
+                            ui.label("Driver Feedback:");
+                            ui.add(
+                                eframe::egui::TextEdit::singleline(&mut draft.driver_feedback)
+                                    .desired_width(220.0)
+                                    .hint_text("Balance, turn-in, braking feel..."),
+                            );
+                            ui.end_row();
+                        });
+                });
+
             ui.label("Notes:");
             ui.text_edit_multiline(&mut draft.notes);
 
@@ -4088,5 +4259,29 @@ mod tests {
             .snap_to_range_ms(1_775_917_254_048, 1_775_917_264_385);
         let draft_cross = AnnotationDraft::new_at_playhead(&router, false);
         assert_eq!(draft_cross.track_day_id, "2026-04-11");
+    }
+
+    #[test]
+    fn run_log_metadata_roundtrips_cleanly_through_annotation_notes() {
+        let formatted = format_run_metadata_notes(
+            "Alex",
+            "Skidpad",
+            "Front ARB hole 2, 12 psi cold",
+            "24C dry",
+            "Mild mid-corner push on CW",
+            "Verified 1.45g steady state",
+        );
+        let parsed = parse_run_metadata_notes(&formatted);
+        assert_eq!(parsed.driver, "Alex");
+        assert_eq!(parsed.test_type, "Skidpad");
+        assert_eq!(parsed.setup_notes, "Front ARB hole 2, 12 psi cold");
+        assert_eq!(parsed.weather_track, "24C dry");
+        assert_eq!(parsed.driver_feedback, "Mild mid-corner push on CW");
+        assert_eq!(parsed.body_notes, "Verified 1.45g steady state");
+
+        // Plain legacy notes without structured header remain untouched
+        let legacy = parse_run_metadata_notes("Plain existing note\nLine 2");
+        assert!(legacy.driver.is_empty());
+        assert_eq!(legacy.body_notes, "Plain existing note\nLine 2");
     }
 }

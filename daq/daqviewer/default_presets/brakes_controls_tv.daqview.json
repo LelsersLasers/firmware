@@ -1,0 +1,166 @@
+{
+  "id": "brakes_controls_tv",
+  "schema_version": 1,
+  "name": "Brakes, Slip & MCAN Torque Response",
+  "description": "Braking & drivetrain response workspace: Brake Pressure/Command vs Ax with linear fit, Mechanical Brake Power & Energy thermal proxies, Main MCAN Commanded vs Actual Torque (1:1 & 4-corner), 4-Corner Wheel Slip, and GPS Braking Zones.",
+  "custom_formulas": [],
+  "layout": {
+    "type": "linear",
+    "dir": "horizontal",
+    "shares": [0.56, 0.44],
+    "children": [
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.52, 0.48],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Pressure / Command vs Ax",
+                "x_signal": "brakes.pressure_psi",
+                "y_signal": "vd.ax_filt_g",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "filter_expr": "brakes.pressure_psi > 5"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Mech Power vs Ax (Thermal Proxy)",
+                "x_signal": "vd.ax_filt_g",
+                "y_signal": "brakes.mech_power_kw",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "filter_expr": "vd.ax_filt_g < -0.15"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Brake Pressure vs Brake Power (Thermal Proxy)",
+                "x_signal": "brakes.pressure_psi",
+                "y_signal": "brakes.mech_power_kw",
+                "z_color_signal": "brakes.energy_kj",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "filter_expr": "brakes.pressure_psi > 5"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "MCAN Commanded vs Actual Torque (1:1)",
+                "x_signal": "powertrain.total_setpoint_torque_nm",
+                "y_signal": "powertrain.total_actual_torque_nm",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "show_unity_line": true
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Brake Pressure, Pedals & Decel vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "brakes.pressure_psi" },
+                  { "signal_id": "pedals.brake" },
+                  { "signal_id": "pedals.throttle" },
+                  { "signal_id": "vd.ax_filt_g" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Brake Power & Cumulative Brake Energy vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "brakes.mech_power_kw" },
+                  { "signal_id": "brakes.energy_kj" },
+                  { "signal_id": "battery.power_kw" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.5, 0.5],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "4-Corner Wheel Slip Velocity vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.slip_vel_fl_mps" },
+                  { "signal_id": "vd.slip_vel_fr_mps" },
+                  { "signal_id": "vd.slip_vel_rl_mps" },
+                  { "signal_id": "vd.slip_vel_rr_mps" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "4-Corner Wheel Slip Ratio (%) vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.slip_ratio_fl_pct" },
+                  { "signal_id": "vd.slip_ratio_fr_pct" },
+                  { "signal_id": "vd.slip_ratio_rl_pct" },
+                  { "signal_id": "vd.slip_ratio_rr_pct" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "MCAN Torque Request vs Actual (Main -> AMK)",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "powertrain.total_setpoint_torque_nm" },
+                  { "signal_id": "powertrain.total_actual_torque_nm" },
+                  { "signal_id": "INVA_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVB_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVC_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVD_SET.AMK_TorqueSetpoint" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Longitudinal Decel (Ax)",
+                "color_signal": "IMU_acceleration.X_axis",
+                "max_distance_meters": 500.0
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,18 +1,18 @@
 {
   "id": "trackside_live_debug",
   "schema_version": 1,
-  "name": "Trackside Live Debug — CAN Table, Bus Load & States",
-  "description": "Live trackside diagnostic layout with CAN Viewer Table, State & Fault Lanes, Bus Load monitor, Jitter histogram, and live Power/Speed YT Plot.",
+  "name": "Trackside Live Debug — CAN Table, States, Health & Laps",
+  "description": "Live trackside diagnostic workspace: CAN Viewer Table, Vehicle State & Fault Lanes, Live Power/Speed/Temps with safety limits, Bus Load, Jitter, and Live Lap & Stint KPI Summary.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
     "dir": "horizontal",
-    "shares": [0.55, 0.45],
+    "shares": [0.54, 0.46],
     "children": [
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.6, 0.4],
+        "shares": [0.58, 0.42],
         "children": [
           {
             "type": "pane",
@@ -26,8 +26,8 @@
             "lanes": [
               { "signal_id": "main_hb.car_state" },
               { "signal_id": "main_hb_amk.precharge_state" },
-              { "signal_id": "vcu_driver_request.vcu_mode" },
               { "signal_id": "inva_diagnostics.amk_state" },
+              { "signal_id": "dashboard_fault_sync.APPS_BRAKE" },
               { "signal_id": "a_box_fault_sync.IMD" },
               { "signal_id": "a_box_fault_sync.PACK_OVERTEMP" }
             ]
@@ -42,17 +42,41 @@
           {
             "type": "pane",
             "widget": "scope",
-            "title": "Live Power & Speed",
+            "title": "Live Power, Speed & Max Temps",
             "x_mode": "utc_time",
+            "plot": {
+              "reference_lines": [
+                {
+                  "value": 80.0,
+                  "label": "80 kW Limit",
+                  "color_rgb": [239, 68, 68],
+                  "unit": "kW"
+                },
+                {
+                  "value": 60.0,
+                  "label": "60 C Pack Limit",
+                  "color_rgb": [245, 158, 11],
+                  "unit": "C"
+                }
+              ]
+            },
             "channels": [
               { "signal_id": "battery.power_kw" },
-              { "signal_id": "gps_speed_heading.gps_speed" }
+              { "signal_id": "vd.speed_mps" },
+              { "signal_id": "battery.pack_temp_c" },
+              { "signal_id": "thermals.max_igbt_temp_c" }
             ]
           },
           {
             "type": "tabs",
             "active": 0,
             "children": [
+              {
+                "type": "pane",
+                "widget": "lap_summary",
+                "title": "Live Lap & Stint KPIs",
+                "filter_mode": "all_runs"
+              },
               {
                 "type": "pane",
                 "widget": "bus_load",

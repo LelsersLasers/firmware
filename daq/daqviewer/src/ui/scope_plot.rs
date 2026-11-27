@@ -185,15 +185,44 @@ impl Scope {
             start_ms
         };
         let max_x = cached.max_x_bound;
-        let to_x =
-            |time: i64| match x_mode {
-                ScopeXAxisMode::TrackDistance => cached.primary_distance_lookup.as_ref().and_then(
+        let to_x = |time: i64| match x_mode {
+            ScopeXAxisMode::TrackDistance => {
+                if is_comparison {
+                    if let Some((_, _, timestamps, distances)) = cached
+                        .comparison_distance_lookups
+                        .iter()
+                        .find(|(s, e, ts, _)| !ts.is_empty() && time >= *s && time <= *e)
+                    {
+                        return interpolate_distance_at_ms(timestamps, distances, time);
+                    }
+                }
+                cached.primary_distance_lookup.as_ref().and_then(
                     |(_, timestamps, distances)| {
                         interpolate_distance_at_ms(timestamps, distances, time)
                     },
-                ),
-                _ => Some((time - reference_ms) as f64 / 1000.0),
-            };
+                )
+            }
+            _ => {
+                if is_comparison {
+                    if let Some(ann) = comparison.iter().find(|ann| {
+                        let end = ann.end_utc_ms.unwrap_or(ann.start_utc_ms + 30_000);
+                        time >= ann.start_utc_ms && time <= end
+                    }) {
+                        return Some((time - ann.start_utc_ms) as f64 / 1000.0);
+                    }
+                }
+                Some((time - reference_ms) as f64 / 1000.0)
+            }
+        };
+        let active_cursor_x = if x_mode == ScopeXAxisMode::TrackDistance {
+            view.hover_distance_m()
+                .or_else(|| view.hover_utc_ms().and_then(&to_x))
+                .or_else(|| to_x(view.timeline.setpoint_utc_ms()))
+        } else {
+            view.hover_utc_ms()
+                .and_then(&to_x)
+                .or_else(|| to_x(view.timeline.setpoint_utc_ms()))
+        };
         let traces_per_channel = if is_comparison { comparison.len() } else { 1 };
         let measurement_pair = |index: usize| -> Option<(f64, f64)> {
             if !self.measurements.enabled {
@@ -261,7 +290,11 @@ impl Scope {
                             .unwrap_or_else(|| "No data".to_owned()),
                     )
                 } else {
-                    None
+                    let step = style.mode == TraceMode::Steps;
+                    let tf = cached.unit_transforms[trace.unit_idx];
+                    active_cursor_x
+                        .and_then(|cx| ui::scope_interaction::sample(&trace.mean_points, cx, step))
+                        .map(|y_plot| format!("{:.2} {}", tf.plot_to_phys(y_plot), channel.unit))
                 };
                 Some(ui::scope_legend::Entry {
                     channel_index,
@@ -373,15 +406,35 @@ impl Scope {
                 ),
                 _ => Some(reference_ms.saturating_add((x * 1000.0).round() as i64)),
             };
-        let to_x =
-            |time: i64| match x_mode {
-                ScopeXAxisMode::TrackDistance => cached.primary_distance_lookup.as_ref().and_then(
+        let to_x = |time: i64| match x_mode {
+            ScopeXAxisMode::TrackDistance => {
+                if is_comparison {
+                    if let Some((_, _, timestamps, distances)) = cached
+                        .comparison_distance_lookups
+                        .iter()
+                        .find(|(s, e, ts, _)| !ts.is_empty() && time >= *s && time <= *e)
+                    {
+                        return interpolate_distance_at_ms(timestamps, distances, time);
+                    }
+                }
+                cached.primary_distance_lookup.as_ref().and_then(
                     |(_, timestamps, distances)| {
                         interpolate_distance_at_ms(timestamps, distances, time)
                     },
-                ),
-                _ => Some((time - reference_ms) as f64 / 1000.0),
-            };
+                )
+            }
+            _ => {
+                if is_comparison {
+                    if let Some(ann) = comparison.iter().find(|ann| {
+                        let end = ann.end_utc_ms.unwrap_or(ann.start_utc_ms + 30_000);
+                        time >= ann.start_utc_ms && time <= end
+                    }) {
+                        return Some((time - ann.start_utc_ms) as f64 / 1000.0);
+                    }
+                }
+                Some((time - reference_ms) as f64 / 1000.0)
+            }
+        };
         let traces_per_channel = if is_comparison { comparison.len() } else { 1 };
         let lane = 0usize;
         let axis_views = axes(cached, &self.config, &self.channels);
@@ -514,7 +567,37 @@ impl Scope {
                     );
                 }
             }
-            if !is_comparison && let Some(x) = to_x(view.timeline.setpoint_utc_ms()) {
+            // Horizontal engineering reference / derating limit lines (e.g. 80 kW, 60 C, 115 C, 50%)
+            for ref_line in &self.config.reference_lines {
+                if !ref_line.value.is_finite() {
+                    continue;
+                }
+                let unit_idx = if ref_line.unit.trim().is_empty() {
+                    0
+                } else {
+                    cached
+                        .unit_groups
+                        .iter()
+                        .position(|g| {
+                            g.ends_with(&format!("|{}", ref_line.unit.trim()))
+                                || g.ends_with(&format!(":{}", ref_line.unit.trim()))
+                        })
+                        .unwrap_or(0)
+                };
+                if let Some(tf) = cached.unit_transforms.get(unit_idx) {
+                    let y_plot = tf.phys_to_plot(ref_line.value);
+                    let [r, g, b] = ref_line.color_rgb;
+                    let line_color = Color32::from_rgba_unmultiplied(r, g, b, 195);
+                    plot.hline(
+                        egui_plot::HLine::new(ref_line.label.clone(), y_plot)
+                            .color(line_color)
+                            .style(egui_plot::LineStyle::dashed_loose())
+                            .width(1.25_f32),
+                    );
+                }
+            }
+            let playhead_x = to_x(view.timeline.setpoint_utc_ms()).map(|x| x.clamp(0.0, max_x));
+            if let Some(x) = playhead_x {
                 plot.vline(
                     egui_plot::VLine::new("", x)
                         .color(theme.playhead_color())
@@ -523,9 +606,9 @@ impl Scope {
             }
             let hover_x = if x_mode == ScopeXAxisMode::TrackDistance {
                 view.hover_distance_m()
-                    .or_else(|| view.hover_utc_ms().and_then(to_x))
+                    .or_else(|| view.hover_utc_ms().and_then(&to_x))
             } else {
-                view.hover_utc_ms().and_then(to_x)
+                view.hover_utc_ms().and_then(&to_x)
             };
             if let Some(x) = hover_x
                 && x >= 0.0
@@ -693,6 +776,141 @@ impl Scope {
             );
         }
         let frame = *response.transform.frame();
+        {
+            let painter = ui.painter_at(frame);
+            let theme = ui::theme::get_theme(ui.ctx());
+            let playhead_x = to_x(view.timeline.setpoint_utc_ms()).map(|x| x.clamp(0.0, max_x));
+            let hover_x = if x_mode == ScopeXAxisMode::TrackDistance {
+                view.hover_distance_m()
+                    .or_else(|| view.hover_utc_ms().and_then(&to_x))
+            } else {
+                view.hover_utc_ms().and_then(&to_x)
+            }
+            .filter(|&x| x >= 0.0 && x <= max_x);
+
+            // Draw trace intersection markers at playhead and hover cursor so points are easy to match
+            for (cursor_x, ring_color, radius) in [
+                (hover_x, theme.hover_cursor_color(), 3.6_f32),
+                (playhead_x, theme.playhead_color(), 4.2_f32),
+            ] {
+                let Some(cx) = cursor_x else {
+                    continue;
+                };
+                for (index, trace) in cached.mapped_traces.iter().enumerate() {
+                    let channel_index = index / traces_per_channel;
+                    let Some(channel) = self.channels.get(channel_index) else {
+                        continue;
+                    };
+                    if self.config.lane(&channel.signal_id) != lane
+                        || self.config.style(&channel.signal_id).discrete
+                        || !visible[channel_index]
+                    {
+                        continue;
+                    }
+                    let step = self.config.style(&channel.signal_id).mode == TraceMode::Steps;
+                    if let Some(y_plot) =
+                        ui::scope_interaction::sample(&trace.mean_points, cx, step)
+                    {
+                        let pos = response
+                            .transform
+                            .position_from_point(&egui_plot::PlotPoint::new(cx, y_plot));
+                        if frame.expand(2.0).contains(pos) {
+                            painter.circle_filled(pos, radius, trace.color);
+                            painter.circle_stroke(
+                                pos,
+                                radius + 0.6,
+                                egui::Stroke::new(1.5_f32, ring_color),
+                            );
+                        }
+                    }
+                }
+            }
+
+            // Draw top playhead triangle handle (and edge line safeguard when playhead sits at x=0 or x=max_x)
+            if let Some(px_val) = playhead_x {
+                let screen_x = response
+                    .transform
+                    .position_from_point(&egui_plot::PlotPoint::new(px_val, 0.0))
+                    .x
+                    .clamp(frame.left() + 1.5, frame.right() - 1.5);
+                if screen_x <= frame.left() + 4.0 || screen_x >= frame.right() - 4.0 {
+                    painter.line_segment(
+                        [
+                            egui::pos2(screen_x, frame.top()),
+                            egui::pos2(screen_x, frame.bottom()),
+                        ],
+                        egui::Stroke::new(2.6_f32, theme.playhead_color()),
+                    );
+                }
+                let tri = vec![
+                    egui::pos2(screen_x - 5.5, frame.top()),
+                    egui::pos2(screen_x + 5.5, frame.top()),
+                    egui::pos2(screen_x, frame.top() + 7.5),
+                ];
+                painter.add(egui::Shape::convex_polygon(
+                    tri,
+                    theme.playhead_color(),
+                    egui::Stroke::new(1.0_f32, Color32::from_black_alpha(170)),
+                ));
+            }
+        }
+        if !self.config.reference_lines.is_empty() {
+            let painter = ui.painter_at(frame);
+            let font = egui::FontId::monospace(9.5);
+            for ref_line in &self.config.reference_lines {
+                if !ref_line.value.is_finite() || ref_line.label.trim().is_empty() {
+                    continue;
+                }
+                let unit_idx = if ref_line.unit.trim().is_empty() {
+                    0
+                } else {
+                    cached
+                        .unit_groups
+                        .iter()
+                        .position(|g| {
+                            g.ends_with(&format!("|{}", ref_line.unit.trim()))
+                                || g.ends_with(&format!(":{}", ref_line.unit.trim()))
+                        })
+                        .unwrap_or(0)
+                };
+                if let Some(tf) = cached.unit_transforms.get(unit_idx) {
+                    let y_plot = tf.phys_to_plot(ref_line.value);
+                    let screen_pos = response
+                        .transform
+                        .position_from_point(&egui_plot::PlotPoint::new(0.0, y_plot));
+                    if screen_pos.y >= frame.top() + 8.0 && screen_pos.y <= frame.bottom() - 8.0 {
+                        let [r, g, b] = ref_line.color_rgb;
+                        let color = Color32::from_rgb(r, g, b);
+                        painter.text(
+                            egui::pos2(frame.right() - 6.0, screen_pos.y - 2.0),
+                            egui::Align2::RIGHT_BOTTOM,
+                            &ref_line.label,
+                            font.clone(),
+                            color,
+                        );
+                    }
+                }
+            }
+        }
+        let has_lap_delta = self
+            .channels
+            .iter()
+            .any(|c| is_lap_delta_signal(&c.signal_id));
+        if has_lap_delta && (!is_comparison || x_mode != ScopeXAxisMode::TrackDistance) {
+            let hint = if !is_comparison {
+                "Check 2+ individual laps in Lap Summary above (or click 'Compare Best 2') to view Time & Energy Delta"
+            } else {
+                "Switch X-axis to Dist (m) in the ... menu to display lap delta vs track distance"
+            };
+            let painter = ui.painter_at(frame);
+            painter.text(
+                egui::pos2(frame.center().x, frame.top() + 14.0),
+                egui::Align2::CENTER_TOP,
+                hint,
+                egui::FontId::proportional(11.0),
+                ui.visuals().weak_text_color(),
+            );
+        }
         let discrete_rect = ui::scope::channel_selector::state_strips(
             ui,
             view,
@@ -879,8 +1097,8 @@ impl Scope {
                 format!(" {unit}")
             };
             let line = format!(
-                "{label}: min {:.2} | max {:.2} | avg {:.2} | sum {:.2} | Δ {:+.2}{unit_suffix}",
-                st.min, st.max, st.avg, st.sum, st.delta
+                "{label}: min {:.2} | max {:.2} | avg {:.2} | rms {:.2} | std {:.2} | sum {:.2} | Δ {:+.2}{unit_suffix}",
+                st.min, st.max, st.avg, st.rms, st.std_dev, st.sum, st.delta
             );
             let galley = painter.layout_no_wrap(line, font.clone(), color);
             max_w = max_w.max(galley.size().x);

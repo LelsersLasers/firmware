@@ -882,7 +882,26 @@ pub fn show_signal_browser(
             // -----------------------------------------------------------------
             // Grouped Tree Mode (matching 11.5pt monospace typography of Flat view)
             // -----------------------------------------------------------------
+            let query_active = !state.search_query.trim().is_empty();
             if !matching_formulas.is_empty() {
+                // Group derived formulas by their leading namespace (`battery`, `vd`, `aero`, ...)
+                // so a large built-in physics library stays scannable without pushing raw CAN signals off-screen.
+                let mut grouped_formulas: Vec<(String, Vec<&daqcore::analysis::CompiledDerivedSignal>)> =
+                    Vec::new();
+                for compiled in &matching_formulas {
+                    let ns = compiled
+                        .def
+                        .id
+                        .split_once('.')
+                        .map(|(prefix, _)| prefix.to_owned())
+                        .unwrap_or_else(|| "custom".to_owned());
+                    if let Some((_, list)) = grouped_formulas.iter_mut().find(|(k, _)| *k == ns) {
+                        list.push(compiled);
+                    } else {
+                        grouped_formulas.push((ns, vec![compiled]));
+                    }
+                }
+
                 eframe::egui::CollapsingHeader::new(
                     eframe::egui::RichText::new(format!(
                         "ƒ Derived Formulas ({})",
@@ -894,39 +913,52 @@ pub fn show_signal_browser(
                 .id_salt("signal_browser_derived_folder")
                 .default_open(true)
                 .show(ui, |ui| {
-                    for compiled in &matching_formulas {
-                        let def = &compiled.def;
-                        let drag_payload = DraggedSignal::Derived {
-                            signal_id: def.id.clone(),
-                            label: def.label.clone(),
-                            unit: def.unit.clone(),
-                        };
-                        let tooltip = format!(
-                            "Formula: {} ({})\nExpression: {}\nRight-click to edit",
-                            def.id, def.label, def.expression
-                        );
-                        show_clean_channel_row(
-                            ui,
-                            eframe::egui::Id::new(("dnd_derived_signal", &def.id)),
-                            "ƒ",
-                            accent_color,
-                            &def.id,
-                            &def.id,
-                            &def.unit,
-                            &tooltip,
-                            drag_payload,
-                            Some(compiled),
-                            cursor_utc_ms,
-                            router,
-                            state,
-                            action_queue,
-                            muted_color,
-                        );
+                    for (ns_idx, (ns, items)) in grouped_formulas.into_iter().enumerate() {
+                        let mut ns_header = eframe::egui::CollapsingHeader::new(
+                            eframe::egui::RichText::new(format!("{ns} ({})", items.len()))
+                                .font(eframe::egui::FontId::monospace(11.5))
+                                .color(accent_color),
+                        )
+                        .id_salt(("signal_browser_derived_ns", &ns))
+                        .default_open(ns_idx == 0);
+                        if query_active {
+                            ns_header = ns_header.open(Some(true));
+                        }
+                        ns_header.show(ui, |ui| {
+                            for compiled in items {
+                                let def = &compiled.def;
+                                let drag_payload = DraggedSignal::Derived {
+                                    signal_id: def.id.clone(),
+                                    label: def.label.clone(),
+                                    unit: def.unit.clone(),
+                                };
+                                let tooltip = format!(
+                                    "Formula: {} ({})\nExpression: {}\nRight-click to edit",
+                                    def.id, def.label, def.expression
+                                );
+                                show_clean_channel_row(
+                                    ui,
+                                    eframe::egui::Id::new(("dnd_derived_signal", &def.id)),
+                                    "ƒ",
+                                    accent_color,
+                                    &def.id,
+                                    &def.id,
+                                    &def.unit,
+                                    &tooltip,
+                                    drag_payload,
+                                    Some(compiled),
+                                    cursor_utc_ms,
+                                    router,
+                                    state,
+                                    action_queue,
+                                    muted_color,
+                                );
+                            }
+                        });
                     }
                 });
             }
 
-            let query_active = !state.search_query.trim().is_empty();
             let _ = visible_sig_count;
             for (group, sigs) in filtered_groups {
                 let header_label = format!("{} ({})", group.msg_name, sigs.len());

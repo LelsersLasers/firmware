@@ -19,10 +19,13 @@ const QUICK_COLOR_CHANNELS: &[(&str, &str, &str)] = &[
     ("Speed", "gps_speed_heading.gps_speed", "m/s"),
     ("Long G", "IMU_acceleration.X_axis", "g"),
     ("Lat G", "IMU_acceleration.Y_axis", "g"),
+    ("Comb G", "vd.total_accel_g", "g"),
     ("Yaw Rate", "IMU_angular_rate.Z_axis", "deg/s"),
+    ("Understeer", "vd.understeer_deg", "deg"),
     ("Throttle", "pedals.throttle", "%"),
-    ("Brake", "pedals.brake", "%"),
+    ("Brake", "brakes.pressure_psi", "psi"),
     ("Pack kW", "battery.power_kw", "kW"),
+    ("Eff %", "powertrain.efficiency_pct", "%"),
 ];
 
 // Satellite imagery tile source
@@ -61,6 +64,7 @@ struct GpsCacheKey {
 #[derive(Clone, Copy)]
 struct BaseTrailPoint {
     utc_ms: i64,
+    distance_m: f64,
     position: walkers::Position,
     norm_val: Option<f32>,
     gap_before: bool,
@@ -69,6 +73,8 @@ struct BaseTrailPoint {
 struct CachedGpsData {
     key: GpsCacheKey,
     gps_points: Vec<(i64, f64, f64)>,
+    gps_distances_m: Vec<f64>,
+    track_center: Option<walkers::Position>,
     overlay_samples: Vec<(i64, f64)>,
     overlay_min_max: Option<(f64, f64)>,
     base_trail: Rc<[BaseTrailPoint]>,
@@ -81,6 +87,7 @@ pub struct GpsPlot {
     map_memory: walkers::MapMemory,
     overlay_signal: Option<(String, String)>,
     max_distance_meters: f64,
+    start_finish_gate: Option<daqcore::analysis::StartFinishGate>,
     show_picker: bool,
     search_query: String,
     cached_data: Option<CachedGpsData>,
@@ -95,6 +102,7 @@ impl GpsPlot {
             map_memory: walkers::MapMemory::default(),
             overlay_signal: Some(("gps_speed_heading.gps_speed".to_owned(), "m/s".to_owned())),
             max_distance_meters: DEFAULT_MAX_DISTANCE_METERS,
+            start_finish_gate: None,
             show_picker: false,
             search_query: String::new(),
             cached_data: None,
@@ -145,6 +153,7 @@ impl GpsPlot {
         &mut self,
         ui: &mut eframe::egui::Ui,
         view: &workspace_view::WorkspaceDataView<'_>,
+        action_queue: &mut Vec<crate::action::AppAction>,
     ) -> egui_tiles::UiResponse {
         let pane_rect = ui.max_rect();
         if let Some(payload) =
@@ -271,16 +280,58 @@ impl GpsPlot {
                 (min_v.is_finite() && max_v.is_finite()).then_some((min_v, max_v))
             };
 
+            let mut spd_dist = view.query_signal_vs_distance(
+                "vd.speed_mps",
+                "vd.speed_mps",
+                start_ms..=end_ms,
+                res,
+            );
+            if spd_dist.distances_m.is_empty() {
+                spd_dist = view.query_signal_vs_distance(
+                    "gps_speed_heading.gps_speed",
+                    "gps_speed_heading.gps_speed",
+                    start_ms..=end_ms,
+                    res,
+                );
+            }
+            let mut gps_distances_m: Vec<f64> = Vec::with_capacity(gps_points.len());
+            let mut cum_gps_m = 0.0_f64;
+            for (i, &(t_ms, lat, lon)) in gps_points.iter().enumerate() {
+                if i > 0 {
+                    let (_, plat, plon) = gps_points[i - 1];
+                    let step = equirectangular_distance_m(plat, plon, lat, lon);
+                    if step.is_finite() && step <= MAX_CONTIGUOUS_STEP_METERS {
+                        cum_gps_m += step;
+                    }
+                }
+                let d_m = interpolate_distance_at_ms_gps(
+                    &spd_dist.timestamps_ms,
+                    &spd_dist.distances_m,
+                    t_ms,
+                )
+                .unwrap_or(cum_gps_m);
+                gps_distances_m.push(d_m);
+            }
+
+            let track_center = if gps_points.is_empty() {
+                None
+            } else {
+                let med_lat = median_f64(gps_points.iter().map(|&(_, lat, _)| lat).collect());
+                let med_lon = median_f64(gps_points.iter().map(|&(_, _, lon)| lon).collect());
+                med_lat.zip(med_lon).map(|(lat, lon)| walkers::lon_lat(lon, lat))
+            };
+
             let stride = gps_points.len().div_ceil(MAX_TRAIL_POINTS).max(1);
             let mut base_trail: Vec<BaseTrailPoint> =
                 Vec::with_capacity(gps_points.len() / stride + 2);
             let mut prev_trail_fix: Option<(i64, f64, f64)> = None;
-            for &(t_ms, lat, lon) in gps_points.iter().step_by(stride) {
+            for (idx, &(t_ms, lat, lon)) in gps_points.iter().enumerate().step_by(stride) {
+                let d_m = gps_distances_m.get(idx).copied().unwrap_or(0.0);
                 let norm_val = overlay_min_max.and_then(|(min_v, max_v)| {
-                    let idx = overlay_samples
+                    let s_idx = overlay_samples
                         .partition_point(|(ts, _)| *ts <= t_ms)
                         .saturating_sub(1);
-                    let (_, val) = *overlay_samples.get(idx)?;
+                    let (_, val) = *overlay_samples.get(s_idx)?;
                     let denom = (max_v - min_v).abs().max(1e-6);
                     Some(((val - min_v) / denom).clamp(0.0, 1.0) as f32)
                 });
@@ -293,6 +344,7 @@ impl GpsPlot {
                 prev_trail_fix = Some((t_ms, lat, lon));
                 base_trail.push(BaseTrailPoint {
                     utc_ms: t_ms,
+                    distance_m: d_m,
                     position: walkers::lon_lat(lon, lat),
                     norm_val,
                     gap_before,
@@ -302,6 +354,7 @@ impl GpsPlot {
             if let Some(&(last_t, last_lat, last_lon)) = gps_points.last()
                 && base_trail.last().is_none_or(|tp| tp.utc_ms != last_t)
             {
+                let last_d = gps_distances_m.last().copied().unwrap_or(0.0);
                 let norm_val = base_trail.last().and_then(|tp| tp.norm_val);
                 let gap_before = prev_trail_fix.is_some_and(|(pt, plat, plon)| {
                     let dt_ms = last_t.saturating_sub(pt);
@@ -310,6 +363,7 @@ impl GpsPlot {
                 });
                 base_trail.push(BaseTrailPoint {
                     utc_ms: last_t,
+                    distance_m: last_d,
                     position: walkers::lon_lat(last_lon, last_lat),
                     norm_val,
                     gap_before,
@@ -319,6 +373,8 @@ impl GpsPlot {
             self.cached_data = Some(CachedGpsData {
                 key: cache_key,
                 gps_points,
+                gps_distances_m,
+                track_center,
                 overlay_samples,
                 overlay_min_max,
                 base_trail: Rc::from(base_trail),
@@ -327,17 +383,29 @@ impl GpsPlot {
 
         let cached = self.cached_data.as_ref().expect("gps cache initialized");
         let gps_points = &cached.gps_points;
+        let gps_distances_m = &cached.gps_distances_m;
+        let track_center = cached.track_center;
         let overlay_samples = &cached.overlay_samples;
         let overlay_min_max = cached.overlay_min_max;
         let base_trail = Rc::clone(&cached.base_trail);
 
         let setpoint_ms = view.timeline.setpoint_utc_ms();
         let hover_ms = view.hover_utc_ms();
+        let hover_dist_m = view.hover_distance_m();
         let cursor_ms = view.active_cursor_utc_ms();
 
-        let playhead_fix =
-            find_gps_at_or_before(gps_points, setpoint_ms).or_else(|| gps_points.last().copied());
-        let hover_fix = hover_ms.and_then(|h_ms| find_gps_at_or_before(gps_points, h_ms));
+        let (playhead_fix, playhead_distance_m) =
+            find_gps_and_distance_at_or_before(gps_points, gps_distances_m, setpoint_ms).unwrap_or_else(
+                || {
+                    (
+                        gps_points.last().copied(),
+                        gps_distances_m.last().copied(),
+                    )
+                },
+            );
+        let hover_fix = hover_dist_m
+            .and_then(|d| find_gps_at_distance(gps_points, gps_distances_m, d))
+            .or_else(|| hover_ms.and_then(|h_ms| find_gps_at_or_before(gps_points, h_ms)));
         let cursor_overlay_val = (!overlay_samples.is_empty()).then(|| {
             let idx = overlay_samples
                 .partition_point(|(ts, _)| *ts <= cursor_ms)
@@ -357,6 +425,9 @@ impl GpsPlot {
 
         // Single compact header strip: Color pill + min/max gradient + Recenter + `…` menu
         let mut clear_color = false;
+        let mut set_gate_at_playhead = false;
+        let mut clear_gate = false;
+        let mut detect_laps_clicked = false;
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
 
@@ -473,6 +544,28 @@ impl GpsPlot {
                     clear_color = true;
                     ui.close();
                 }
+                ui.separator();
+                ui.label(eframe::egui::RichText::new("GPS Lap Detection").weak().small());
+                if ui
+                    .button("Set S/F Gate at Playhead")
+                    .on_hover_text("Place a 30m Start/Finish timing line perpendicular to car heading at the playhead")
+                    .clicked()
+                {
+                    set_gate_at_playhead = true;
+                    ui.close();
+                }
+                if ui
+                    .button("Detect Laps in Window")
+                    .on_hover_text("Detect closed-loop laps using the S/F gate (or auto-infer a gate) and add lap annotations")
+                    .clicked()
+                {
+                    detect_laps_clicked = true;
+                    ui.close();
+                }
+                if self.start_finish_gate.is_some() && ui.button("Clear S/F Gate").clicked() {
+                    clear_gate = true;
+                    ui.close();
+                }
             });
         });
 
@@ -480,11 +573,42 @@ impl GpsPlot {
             self.overlay_signal = None;
             self.show_picker = false;
         }
+        if clear_gate {
+            self.start_finish_gate = None;
+        }
+        if set_gate_at_playhead {
+            let pts = self
+                .cached_data
+                .as_ref()
+                .map(|c| c.gps_points.as_slice())
+                .unwrap_or(&[]);
+            self.start_finish_gate = build_gate_at_timestamp(pts, setpoint_ms, 15.0)
+                .or_else(|| daqcore::analysis::infer_start_finish_gate(pts, 15.0));
+        }
+        if detect_laps_clicked {
+            if self.start_finish_gate.is_none() {
+                let pts = self
+                    .cached_data
+                    .as_ref()
+                    .map(|c| c.gps_points.as_slice())
+                    .unwrap_or(&[]);
+                self.start_finish_gate = daqcore::analysis::infer_start_finish_gate(pts, 15.0);
+            }
+            action_queue.push(crate::action::AppAction::DetectLaps {
+                gate: self.start_finish_gate,
+                range_ms: None,
+                auto_compare_best_two: true,
+            });
+        }
 
-        let center_pos = playhead_fix
-            .map(|(_, lat, lon)| walkers::lon_lat(lon, lat))
-            .unwrap_or_else(|| walkers::lon_lat(DEFAULT_CENTER_LON, DEFAULT_CENTER_LAT));
-        if playhead_fix.is_some() && self.map_memory.detached().is_none() {
+        let center_pos = if view.timeline.is_live() {
+            playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat))
+        } else {
+            track_center.or_else(|| playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)))
+        }
+        .unwrap_or_else(|| walkers::lon_lat(DEFAULT_CENTER_LON, DEFAULT_CENTER_LAT));
+        if (playhead_fix.is_some() || track_center.is_some()) && self.map_memory.detached().is_none()
+        {
             self.map_memory.center_at(center_pos);
         }
 
@@ -502,15 +626,18 @@ impl GpsPlot {
                     start_ms,
                     setpoint_ms,
                     playhead_pos: playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)),
+                    playhead_distance_m,
                     hover_pos: hover_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)),
-                    hovered_utc_ms: Rc::clone(&hovered_out),
+                    start_finish_gate: self.start_finish_gate,
+                    hovered_point: Rc::clone(&hovered_out),
                     clicked_utc_ms: Rc::clone(&clicked_out),
                 },
             ),
         );
 
-        if let Some(h_ms) = hovered_out.get() {
+        if let Some((h_ms, h_dist_m)) = hovered_out.get() {
             view.set_hover_utc_ms(Some(h_ms));
+            view.set_hover_distance_m(Some(h_dist_m));
         }
         if let Some(c_ms) = clicked_out.get() {
             view.request_setpoint_utc_ms(c_ms);
@@ -683,6 +810,32 @@ pub fn filter_and_align_gps_points(
     out
 }
 
+fn interpolate_distance_at_ms_gps(
+    timestamps_ms: &[i64],
+    distances_m: &[f64],
+    target_ms: i64,
+) -> Option<f64> {
+    if timestamps_ms.is_empty() || timestamps_ms.len() != distances_m.len() {
+        return None;
+    }
+    let idx = timestamps_ms.partition_point(|&t| t <= target_ms);
+    if idx == 0 {
+        return distances_m.first().copied();
+    }
+    if idx >= timestamps_ms.len() {
+        return distances_m.last().copied();
+    }
+    let t0 = timestamps_ms[idx - 1];
+    let t1 = timestamps_ms[idx];
+    let d0 = distances_m[idx - 1];
+    let d1 = distances_m[idx];
+    if t1 <= t0 {
+        return Some(d1);
+    }
+    let alpha = ((target_ms - t0) as f64 / (t1 - t0) as f64).clamp(0.0, 1.0);
+    Some(d0 + alpha * (d1 - d0))
+}
+
 fn find_gps_at_or_before(points: &[(i64, f64, f64)], target_ms: i64) -> Option<(i64, f64, f64)> {
     if points.is_empty() {
         return None;
@@ -694,14 +847,66 @@ fn find_gps_at_or_before(points: &[(i64, f64, f64)], target_ms: i64) -> Option<(
     Some(points[idx])
 }
 
+fn find_gps_and_distance_at_or_before(
+    points: &[(i64, f64, f64)],
+    distances_m: &[f64],
+    target_ms: i64,
+) -> Option<(Option<(i64, f64, f64)>, Option<f64>)> {
+    if points.is_empty() {
+        return None;
+    }
+    let idx = points
+        .partition_point(|&(t, _, _)| t <= target_ms)
+        .saturating_sub(1)
+        .min(points.len() - 1);
+    Some((Some(points[idx]), distances_m.get(idx).copied()))
+}
+
+fn find_gps_at_distance(
+    points: &[(i64, f64, f64)],
+    distances_m: &[f64],
+    target_d: f64,
+) -> Option<(i64, f64, f64)> {
+    if points.is_empty() || distances_m.len() != points.len() {
+        return None;
+    }
+    let idx = distances_m
+        .partition_point(|&d| d <= target_d)
+        .saturating_sub(1)
+        .min(points.len() - 1);
+    Some(points[idx])
+}
+
 struct CarTrajectoryPlugin {
     trail: Rc<[BaseTrailPoint]>,
     start_ms: i64,
     setpoint_ms: i64,
     playhead_pos: Option<walkers::Position>,
+    playhead_distance_m: Option<f64>,
     hover_pos: Option<walkers::Position>,
-    hovered_utc_ms: Rc<Cell<Option<i64>>>,
+    start_finish_gate: Option<daqcore::analysis::StartFinishGate>,
+    hovered_point: Rc<Cell<Option<(i64, f64)>>>,
     clicked_utc_ms: Rc<Cell<Option<i64>>>,
+}
+
+fn build_gate_at_timestamp(
+    gps_points: &[(i64, f64, f64)],
+    target_ms: i64,
+    half_width_m: f64,
+) -> Option<daqcore::analysis::StartFinishGate> {
+    if gps_points.len() < 2 {
+        return None;
+    }
+    let idx = gps_points
+        .partition_point(|&(t, _, _)| t <= target_ms)
+        .saturating_sub(1)
+        .min(gps_points.len().saturating_sub(2));
+    let (_, lat0, lon0) = gps_points[idx];
+    let (_, lat1, lon1) = gps_points[idx + 1];
+    let cos_lat = lat0.to_radians().cos().max(1e-6);
+    let de = (lon1 - lon0).to_radians() * EARTH_RADIUS_METERS * cos_lat;
+    let dn = (lat1 - lat0).to_radians() * EARTH_RADIUS_METERS;
+    daqcore::analysis::StartFinishGate::from_center_and_heading(lat0, lon0, de, dn, half_width_m)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -825,25 +1030,85 @@ impl walkers::Plugin for CarTrajectoryPlugin {
 
         let theme = ui::theme::get_theme(ui.ctx());
 
+        // Start/Finish timing gate overlay
+        if let Some(gate) = self.start_finish_gate {
+            let p1 = projector
+                .project(walkers::lon_lat(gate.lon1, gate.lat1))
+                .to_pos2();
+            let p2 = projector
+                .project(walkers::lon_lat(gate.lon2, gate.lat2))
+                .to_pos2();
+            painter.line_segment(
+                [p1, p2],
+                eframe::egui::Stroke::new(4.5_f32, eframe::egui::Color32::BLACK),
+            );
+            painter.line_segment(
+                [p1, p2],
+                eframe::egui::Stroke::new(2.2_f32, eframe::egui::Color32::WHITE),
+            );
+            let mid = p1.lerp(p2, 0.5);
+            painter.text(
+                mid - eframe::egui::vec2(0.0, 10.0),
+                eframe::egui::Align2::CENTER_BOTTOM,
+                "S/F",
+                eframe::egui::FontId::monospace(11.0),
+                eframe::egui::Color32::WHITE,
+            );
+        }
+
         // Playhead (`setpoint`) vehicle marker
         if let Some(play_pos) = self.playhead_pos {
             let screen_pt = projector.project(play_pos).to_pos2();
-            painter.circle_filled(screen_pt, 5.5, theme.playhead_color());
+            painter.circle_filled(screen_pt, 6.2, theme.playhead_color());
             painter.circle_stroke(
                 screen_pt,
-                5.5,
-                eframe::egui::Stroke::new(1.8_f32, eframe::egui::Color32::BLACK),
+                6.2,
+                eframe::egui::Stroke::new(2.0_f32, eframe::egui::Color32::BLACK),
             );
+            painter.circle_stroke(
+                screen_pt,
+                7.6,
+                eframe::egui::Stroke::new(1.3_f32, eframe::egui::Color32::WHITE),
+            );
+            if let Some(d_m) = self.playhead_distance_m
+                && d_m.is_finite()
+                && d_m >= 0.0
+            {
+                let label = format!("{d_m:.0} m");
+                let font = eframe::egui::FontId::monospace(10.0);
+                let galley =
+                    painter.layout_no_wrap(label, font, eframe::egui::Color32::WHITE);
+                let pad = eframe::egui::vec2(4.0, 2.0);
+                let pill_rect = eframe::egui::Rect::from_min_size(
+                    eframe::egui::pos2(
+                        screen_pt.x + 10.0,
+                        screen_pt.y - galley.size().y * 0.5 - pad.y,
+                    ),
+                    galley.size() + pad * 2.0,
+                );
+                painter.rect(
+                    pill_rect,
+                    3.0,
+                    eframe::egui::Color32::from_black_alpha(185),
+                    eframe::egui::Stroke::new(1.0_f32, theme.playhead_color()),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                painter.galley(
+                    pill_rect.min + pad,
+                    galley,
+                    eframe::egui::Color32::WHITE,
+                );
+            }
         }
 
         // Synchronized Hover Crosshair vehicle marker
         if let Some(h_pos) = self.hover_pos {
             let screen_pt = projector.project(h_pos).to_pos2();
-            painter.circle_filled(screen_pt, 5.0, theme.hover_cursor_color());
+            painter.circle_filled(screen_pt, 5.2, theme.hover_cursor_color());
             painter.circle_stroke(
                 screen_pt,
-                6.5,
-                eframe::egui::Stroke::new(1.6_f32, eframe::egui::Color32::WHITE),
+                6.6,
+                eframe::egui::Stroke::new(1.7_f32, eframe::egui::Color32::WHITE),
             );
         }
 
@@ -861,10 +1126,10 @@ impl walkers::Plugin for CarTrajectoryPlugin {
                 }
             }
             if best_d2 <= 28.0 * 28.0 {
-                let t_ms = self.trail[best_idx].utc_ms;
-                self.hovered_utc_ms.set(Some(t_ms));
+                let tp = self.trail[best_idx];
+                self.hovered_point.set(Some((tp.utc_ms, tp.distance_m)));
                 if response.clicked() {
-                    self.clicked_utc_ms.set(Some(t_ms));
+                    self.clicked_utc_ms.set(Some(tp.utc_ms));
                 }
             }
         }
@@ -904,16 +1169,17 @@ mod tests {
             )),
             ..Default::default()
         };
+        let mut actions = Vec::new();
         let _ = ctx.run(raw_input.clone(), |ctx| {
             eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = gps.show(ui, &view);
+                let _ = gps.show(ui, &view, &mut actions);
             });
         });
 
         gps.show_picker = true;
         let _ = ctx.run(raw_input, |ctx| {
             eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = gps.show(ui, &view);
+                let _ = gps.show(ui, &view, &mut actions);
             });
         });
     }

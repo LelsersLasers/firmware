@@ -8,6 +8,8 @@ pub enum WidgetKind {
     Scope,
     StateLane,
     XYScatter,
+    Histogram,
+    LapSummary,
     LogParser,
     SendUi,
     BusLoad,
@@ -48,6 +50,10 @@ pub enum WidgetConstructor {
         label: String,
     },
     XYScatter,
+    Histogram,
+    PresetDamperHistogram,
+    PresetSpeedHistogram,
+    LapSummary,
     PresetGgDiagram,
     PresetHandlingUndersteer,
     PresetBatteryOverview,
@@ -76,6 +82,10 @@ impl WidgetConstructor {
             WidgetConstructor::XYScatter
             | WidgetConstructor::PresetGgDiagram
             | WidgetConstructor::PresetHandlingUndersteer => WidgetKind::XYScatter,
+            WidgetConstructor::Histogram
+            | WidgetConstructor::PresetDamperHistogram
+            | WidgetConstructor::PresetSpeedHistogram => WidgetKind::Histogram,
+            WidgetConstructor::LapSummary => WidgetKind::LapSummary,
             WidgetConstructor::LogParser => WidgetKind::LogParser,
             WidgetConstructor::SendUi => WidgetKind::SendUi,
             WidgetConstructor::BusLoad => WidgetKind::BusLoad,
@@ -157,6 +167,21 @@ impl WidgetConstructor {
                     id,
                 ))]
             }
+            WidgetConstructor::Histogram | WidgetConstructor::PresetDamperHistogram => {
+                vec![widgets::Widget::Histogram(ui::histogram::Histogram::new(
+                    id,
+                ))]
+            }
+            WidgetConstructor::PresetSpeedHistogram => {
+                vec![widgets::Widget::Histogram(
+                    ui::histogram::Histogram::preset_speed(id),
+                )]
+            }
+            WidgetConstructor::LapSummary => {
+                vec![widgets::Widget::LapSummary(
+                    ui::lap_summary::LapSummary::new(id),
+                )]
+            }
             WidgetConstructor::PresetGgDiagram => {
                 vec![widgets::Widget::XYScatter(
                     ui::xy_scatter::XYScatter::preset_gg_diagram(id),
@@ -181,9 +206,9 @@ impl WidgetConstructor {
                             "deg/s".to_owned(),
                         ),
                         (
-                            "vd.understeer_gradient".to_owned(),
-                            "Understeer Gradient".to_owned(),
-                            "deg/g".to_owned(),
+                            "vd.understeer_deg".to_owned(),
+                            "Oversteer / Understeer".to_owned(),
+                            "deg".to_owned(),
                         ),
                     ],
                 )));

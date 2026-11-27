@@ -383,17 +383,11 @@ fn discover_available_signals_with_engine(
     }
 
     for compiled in formula_engine.definitions() {
-        let raw_deps_available =
-            if let Ok((_, leaf_raw)) = formula_engine.execution_plan_for_expr(&compiled.ast) {
-                !leaf_raw.is_empty()
-                    && leaf_raw.iter().all(|raw_id| {
-                        catalog
-                            .get(raw_id)
-                            .is_some_and(|meta| meta.has_samples_in_range)
-                    })
-            } else {
-                false
-            };
+        let raw_deps_available = formula_engine.is_expr_satisfiable(&compiled.ast, &|raw_id| {
+            catalog
+                .get(raw_id)
+                .is_some_and(|meta| meta.has_samples_in_range)
+        });
         if raw_deps_available {
             catalog.insert(
                 compiled.def.id.clone(),
@@ -1031,6 +1025,12 @@ mod tests {
             .get("powertrain_thermals")
             .expect("powertrain_thermals preset should exist");
         assert_eq!(pt.default_sampling, SamplingMode::UniformGridHz(50.0));
+
+        let brakes = registry
+            .get("brakes_driver")
+            .expect("brakes_driver preset should exist");
+        assert_eq!(brakes.default_sampling, SamplingMode::UniformGridHz(100.0));
+        assert!(brakes.signals.iter().any(|s| s == "brakes.*"));
 
         let raw_all = registry
             .get("raw_all")

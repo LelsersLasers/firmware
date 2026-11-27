@@ -1,0 +1,896 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[margin=0.72in,headheight=20pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=perDark,urlcolor=perBlue,citecolor=perDark]{hyperref}
+
+% Purdue Electric Racing color palette
+\definecolor{perGold}{HTML}{B38B2D}
+\definecolor{perDark}{HTML}{1E242B}
+\definecolor{perBlue}{HTML}{1F5A99}
+\definecolor{perMuted}{HTML}{5A6470}
+\definecolor{perBg}{HTML}{F7F8FA}
+\definecolor{tier1}{HTML}{B83227}
+\definecolor{tier2}{HTML}{C26A1B}
+\definecolor{tier3}{HTML}{A67C00}
+\definecolor{tier4}{HTML}{2B6CB0}
+\definecolor{tier5}{HTML}{2F855A}
+\definecolor{tier6}{HTML}{4A5568}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{perMuted}\textsc{Purdue Electric Racing --- DAQ Derived Signals Reference}}
+\fancyhead[R]{\small\color{perMuted}\texttt{daq/config/derived\_signals.json}}
+\fancyfoot[C]{\small\color{perMuted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{perGold}\leaders\hrule height \headrulewidth\hfill}}
+
+
+\newcommand{\tierbadge}[2]{\colorbox{#1!12}{\textcolor{#1}{\footnotesize\bfseries #2}}}
+
+\newenvironment{signalcard}[3]{%
+  \par\vspace{6pt}\noindent
+  \begin{minipage}{\linewidth}
+  \colorbox{perBg}{%
+    \parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
+      \textbf{\color{perDark}#1}\hfill\tierbadge{#2}{#3}%
+    }%
+  }\vspace{3pt}\par
+  \end{minipage}\nopagebreak
+  \sloppy\begin{itemize}\setlength{\itemsep}{2pt}\setlength{\parskip}{1pt}
+}{%
+  \end{itemize}\vspace{4pt}
+}
+
+\setlength{\parskip}{4pt}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+\vspace*{1.0in}
+{\color{perGold}\rule{\linewidth}{2pt}}\vspace{0.35in}
+{\Huge\bfseries\color{perDark} Purdue Electric Racing (PER)\\[0.15in]
+DAQ Derived Signals Reference}\\[0.25in]
+{\Large\color{perMuted} Equations, Provenance, CAN Application \& Estimation Ranking}\\[0.3in]
+{\color{perGold}\rule{\linewidth}{2pt}}\vspace{0.45in}
+
+\begin{minipage}{0.88\linewidth}
+\large
+This document documents \textbf{every single derived signal} (all \textbf{115} built-in channels) defined in
+\texttt{daq/config/derived\_signals.json} and parameterized by \texttt{daq/config/vehicle\_params.json}.
+Signals are ordered strictly from \textbf{Most Estimated (Tier~1)} to \textbf{Least Estimated (Tier~6)} so engineers and design judges can immediately distinguish drift-prone state observers and parametric models from calibrated conversions and direct CAN aggregations.
+\end{minipage}
+
+\vfill
+\begin{tabular}{ll}
+\toprule
+\textbf{Primary Physics Sources} & \texttt{modeling-and-simulation} (PER 7-DOF, 14-DOF, Aero, Kinematics) \\
+                                 & \href{https://www.designjudges.com/categories}{DesignJudges.com} (Yaeger, Cobb, Jang, Unti) \\
+                                 & PER26 Firmware (\texttt{driveline}, \texttt{torque\_vector}, \texttt{main\_module}, \texttt{dashboard}) \\
+\textbf{Active Config Files}     & \texttt{daq/config/derived\_signals.json} (115 signals) \\
+                                 & \texttt{daq/config/vehicle\_params.json} (26 parameters, PER26 \& PER27 profiles) \\
+\textbf{Coordinate Frame}        & ISO 8855 ($+X$ forward, $+Y$ left, $+Z$ up; $+\phi$ roll right, $+\theta$ nose dive, $+\psi$ left yaw) \\
+\bottomrule
+\end{tabular}
+\vspace{0.5in}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+\section{Overview, Coordinate Conventions \& Hardware Mapping}
+
+\subsection{Estimation Ranking Methodology}
+Every derived signal in \texttt{daq/config/derived\_signals.json} is assigned to one of six estimation tiers, ordered from \textbf{most estimated} to \textbf{least estimated}:
+
+\begin{center}
+\begin{tabular}{@{}lclp{7.8cm}@{}}
+\toprule
+\textbf{Tier} & \textbf{Count} & \textbf{Badge} & \textbf{Definition} \\
+\midrule
+Tier 1 & 17 & \tierbadge{tier1}{Tier 1 (Highest)} & Open-loop integrated state observers ($\beta$, $\alpha$), quasi-static load transfer ($F_z$, $\mu$), and residual power models ($P_{\mathrm{brake}}$) with multiple unmeasured parameters. \\
+Tier 2 & 12 & \tierbadge{tier2}{Tier 2 (High-Mod)} & Parametric aerodynamic models ($C_L A, C_D A$), idealized lossless tire forces ($F_x, M_z$), and Ackermann understeer angle. \\
+Tier 3 & 22 & \tierbadge{tier3}{Tier 3 (Moderate)} & Linearized suspension kinematics (heave, ride height, roll, pitch via constant MR), linear steering ratio, corner slip ratios, and fallback channels. \\
+Tier 4 & 22 & \tierbadge{tier4}{Tier 4 (Low-Mod)} & Signal-processing channels: zero-phase filters, numerical derivatives, distance integrals, threshold flags, and multi-rate efficiency/loss ratios. \\
+Tier 5 & 25 & \tierbadge{tier5}{Tier 5 (Low)} & Exact physical conversions using verified hardware constants (gear ratio, wheel radius, AMK $9.8\,\mathrm{Nm}$) and exact electrical power/RMS/energy integrals. \\
+Tier 6 & 17 & \tierbadge{tier6}{Tier 6 (Exact)} & Zero modeling: raw norms, sensor differences, sums, maxima, rules margins, unit-prefix scaling, and multi-generation CAN \texttt{coalesce} selectors. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Verified PER26/PER27 Sensor Polarity \& CAN Mapping}
+Applying physics models cleanly to PER telemetry required verifying hardware conventions directly against PER26 firmware and real \texttt{2026-09-06} test-day logs:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{AMK Inverter-to-Corner Mapping:} \texttt{INVA} = Front-Right (FR), \texttt{INVB} = Front-Left (FL), \texttt{INVC} = Rear-Left (RL), \texttt{INVD} = Rear-Right (RR). Torque channels report percentage of AMK nominal torque ($100\% = 9.8\,\mathrm{Nm}$, verified in \texttt{firmware/source/torque\_vector/control\_loop/control\_loop.c:165}).
+  \item \textbf{Authoritative Torque Commands:} Because Torque Vectoring rarely ran on PER26, \texttt{INVA\_SET..INVD\_SET.AMK\_TorqueSetpoint} (sent by \texttt{MAIN\_MODULE} on MCAN) is always authoritative, reflecting either TV output or linear pedal mapping.
+  \item \textbf{Izze IMU Accelerometer Polarity (\texttt{param.imu\_accel\_sign}):} In \texttt{firmware/source/torque\_vector/sensors/imu.c} (lines 75--76), the rotated target frame is ISO 8855 ($+X$ forward, $+Y$ left, $+Z$ up) with static gravity reading $\mathbf{g} = [0, 0, -1]\,g$. Empirical correlation on \texttt{2026-09-06} confirms the PER26 Izze accelerometer reports $(g - a)$ rather than $(a - g)$: \texttt{corr(X\_axis, AMK\_ActualTorque)} $= -0.897$, \texttt{corr(Y\_axis, gyro\_Z)} $= -0.979$, static \texttt{Z\_axis} $= -1.00\,g$. Setting \texttt{param.imu\_accel\_sign} $= -1.0$ for \texttt{PER26} (and $+1.0$ for \texttt{PER27} matching \texttt{models/sensors/imu.hpp}) restores exact ISO 8855 inertial acceleration ($+a_x$ forward, $+a_y$ left) before any downstream physics calculation.
+  \item \textbf{Shockpot Polarity \& Motion Ratio:} In \texttt{firmware/source/driveline/main.c} (lines 185--196), shockpots report eye-to-eye shock length $L \in [145, 220]\,\mathrm{mm}$, so \emph{shorter} $L$ corresponds to wheel bump compression. From \texttt{models/suspension/data/kinematics\_table.npz}, $dL/dz_{\mathrm{wheel}} = -1.038$ (front) and $-1.021$ (rear), matching PER26's nominal motion ratio $\mathrm{MR} = \Delta L / \Delta z_{\mathrm{wheel}} = 1.05$. Wheel bump is therefore $\Delta z_{\mathrm{wheel}} = (L_0 - L)/\mathrm{MR}$.
+  \item \textbf{Steering Ratio:} Cross-validated at $7.7:1$ from both PER26's VCU kinematic lookup table (\texttt{vcu\_init.c} low-speed slope $\Rightarrow 7.77$) and empirical low-speed \texttt{2026-09-06} driving ($v \in [2.5, 7]\,\mathrm{m/s}$, $|a_y| < 0.35\,g$, $n = 361$, median $= 7.68$).
+\end{itemize}
+
+\subsection{Master Ranked Index (Most Estimated $\to$ Least Estimated)}
+\begin{small}
+\begin{longtable}{@{}r l l l@{}}
+\toprule
+\textbf{\#} & \textbf{Signal ID} & \textbf{Unit} & \textbf{Estimation Tier} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{\#} & \textbf{Signal ID} & \textbf{Unit} & \textbf{Estimation Tier} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+
+1 & \texttt{vd.slip\_angle\_front\_deg} & deg & \tierbadge{tier1}{Tier 1 (Highest)} \\
+2 & \texttt{vd.slip\_angle\_rear\_deg} & deg & \tierbadge{tier1}{Tier 1 (Highest)} \\
+3 & \texttt{vd.chassis\_beta\_deg} & deg & \tierbadge{tier1}{Tier 1 (Highest)} \\
+4 & \texttt{vd.beta\_rate\_dps} & deg/s & \tierbadge{tier1}{Tier 1 (Highest)} \\
+5 & \texttt{vd.fz\_fl\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+6 & \texttt{vd.fz\_fr\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+7 & \texttt{vd.fz\_rl\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+8 & \texttt{vd.fz\_rr\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+9 & \texttt{vd.mu\_lat\_total} & mu & \tierbadge{tier1}{Tier 1 (Highest)} \\
+10 & \texttt{vd.mu\_long\_total} & mu & \tierbadge{tier1}{Tier 1 (Highest)} \\
+11 & \texttt{brakes.energy\_kj} & kJ & \tierbadge{tier1}{Tier 1 (Highest)} \\
+12 & \texttt{brakes.mech\_power\_kw} & kW & \tierbadge{tier1}{Tier 1 (Highest)} \\
+13 & \texttt{vd.lat\_load\_transfer\_front\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+14 & \texttt{vd.lat\_load\_transfer\_rear\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+15 & \texttt{vd.long\_load\_transfer\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+16 & \texttt{vd.fy\_front\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+17 & \texttt{vd.fy\_rear\_n} & N & \tierbadge{tier1}{Tier 1 (Highest)} \\
+18 & \texttt{aero.downforce\_front\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+19 & \texttt{aero.downforce\_rear\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+20 & \texttt{aero.downforce\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+21 & \texttt{aero.drag\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+22 & \texttt{vd.fy\_total\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+23 & \texttt{powertrain.tv\_yaw\_moment\_nm} & Nm & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+24 & \texttt{vd.total\_tractive\_force\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+25 & \texttt{vd.fx\_fl\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+26 & \texttt{vd.fx\_fr\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+27 & \texttt{vd.fx\_rl\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+28 & \texttt{vd.fx\_rr\_n} & N & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+29 & \texttt{vd.understeer\_deg} & deg & \tierbadge{tier2}{Tier 2 (High-Mod)} \\
+30 & \texttt{vd.front\_ride\_height\_mm} & mm & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+31 & \texttt{vd.rear\_ride\_height\_mm} & mm & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+32 & \texttt{vd.chassis\_roll\_deg} & deg & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+33 & \texttt{vd.front\_roll\_deg} & deg & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+34 & \texttt{vd.rear\_roll\_deg} & deg & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+35 & \texttt{vd.pitch\_angle\_deg} & deg & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+36 & \texttt{vd.pitch\_shockpot\_delta\_mm} & mm & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+37 & \texttt{vd.front\_heave\_mm} & mm & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+38 & \texttt{vd.rear\_heave\_mm} & mm & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+39 & \texttt{vd.front\_wheel\_steer\_deg} & deg & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+40 & \texttt{vd.inv\_turn\_radius\_1pm} & 1/m & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+41 & \texttt{vd.slip\_ratio\_fl\_pct} & \% & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+42 & \texttt{vd.slip\_ratio\_fr\_pct} & \% & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+43 & \texttt{vd.slip\_ratio\_rl\_pct} & \% & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+44 & \texttt{vd.slip\_ratio\_rr\_pct} & \% & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+45 & \texttt{vd.slip\_vel\_fl\_mps} & m/s & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+46 & \texttt{vd.slip\_vel\_fr\_mps} & m/s & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+47 & \texttt{vd.slip\_vel\_rl\_mps} & m/s & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+48 & \texttt{vd.slip\_vel\_rr\_mps} & m/s & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+49 & \texttt{brakes.pressure\_psi} & psi & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+50 & \texttt{battery.soc\_delta\_pct} & \% & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+51 & \texttt{battery.c\_rate} & C & \tierbadge{tier3}{Tier 3 (Moderate)} \\
+52 & \texttt{driver.coasting\_flag} & --- & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+53 & \texttt{driver.pedal\_overlap\_flag} & --- & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+54 & \texttt{vd.damper\_vel\_fl\_low\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+55 & \texttt{vd.damper\_vel\_fl\_high\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+56 & \texttt{vd.damper\_vel\_fr\_low\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+57 & \texttt{vd.damper\_vel\_fr\_high\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+58 & \texttt{vd.damper\_vel\_rl\_low\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+59 & \texttt{vd.damper\_vel\_rl\_high\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+60 & \texttt{vd.damper\_vel\_rr\_low\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+61 & \texttt{vd.damper\_vel\_rr\_high\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+62 & \texttt{vd.damper\_vel\_fl\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+63 & \texttt{vd.damper\_vel\_fr\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+64 & \texttt{vd.damper\_vel\_rl\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+65 & \texttt{vd.damper\_vel\_rr\_mms} & mm/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+66 & \texttt{vd.yaw\_accel\_dps2} & deg/s\textasciicircum{}2 & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+67 & \texttt{vd.steering\_rate\_dps} & deg/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+68 & \texttt{vd.ax\_filt\_g} & g & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+69 & \texttt{vd.ay\_filt\_g} & g & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+70 & \texttt{vd.yaw\_rate\_filt\_dps} & deg/s & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+71 & \texttt{vd.total\_distance\_m} & m & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+72 & \texttt{powertrain.efficiency\_pct} & \% & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+73 & \texttt{powertrain.heat\_loss\_kw} & kW & \tierbadge{tier4}{Tier 4 (Low-Mod)} \\
+74 & \texttt{vd.speed\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+75 & \texttt{vd.wheel\_speed\_fl\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+76 & \texttt{vd.wheel\_speed\_fr\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+77 & \texttt{vd.wheel\_speed\_rl\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+78 & \texttt{vd.wheel\_speed\_rr\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+79 & \texttt{vd.wheel\_speed\_avg\_mps} & m/s & \tierbadge{tier5}{Tier 5 (Low)} \\
+80 & \texttt{powertrain.mech\_power\_fr\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+81 & \texttt{powertrain.mech\_power\_fl\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+82 & \texttt{powertrain.mech\_power\_rl\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+83 & \texttt{powertrain.mech\_power\_rr\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+84 & \texttt{powertrain.total\_mech\_power\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+85 & \texttt{powertrain.torque\_fr\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+86 & \texttt{powertrain.torque\_fl\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+87 & \texttt{powertrain.torque\_rl\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+88 & \texttt{powertrain.torque\_rr\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+89 & \texttt{powertrain.total\_actual\_torque\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+90 & \texttt{powertrain.total\_setpoint\_torque\_nm} & Nm & \tierbadge{tier5}{Tier 5 (Low)} \\
+91 & \texttt{battery.energy\_kwh} & kWh & \tierbadge{tier5}{Tier 5 (Low)} \\
+92 & \texttt{battery.energy\_discharge\_kwh} & kWh & \tierbadge{tier5}{Tier 5 (Low)} \\
+93 & \texttt{battery.energy\_regen\_kwh} & kWh & \tierbadge{tier5}{Tier 5 (Low)} \\
+94 & \texttt{battery.power\_rms\_30s\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+95 & \texttt{battery.current\_rms\_30s\_a} & A & \tierbadge{tier5}{Tier 5 (Low)} \\
+96 & \texttt{battery.power\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+97 & \texttt{battery.pack\_power\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+98 & \texttt{battery.emeter\_power\_kw} & kW & \tierbadge{tier5}{Tier 5 (Low)} \\
+99 & \texttt{vd.total\_accel\_g} & g & \tierbadge{tier6}{Tier 6 (Exact)} \\
+100 & \texttt{vd.front\_roll\_displacement\_mm} & mm & \tierbadge{tier6}{Tier 6 (Exact)} \\
+101 & \texttt{vd.rear\_roll\_displacement\_mm} & mm & \tierbadge{tier6}{Tier 6 (Exact)} \\
+102 & \texttt{vd.wheel\_speed\_avg\_rpm} & rpm & \tierbadge{tier6}{Tier 6 (Exact)} \\
+103 & \texttt{powertrain.total\_torque\_request} & \% & \tierbadge{tier6}{Tier 6 (Exact)} \\
+104 & \texttt{powertrain.total\_actual\_torque} & \% & \tierbadge{tier6}{Tier 6 (Exact)} \\
+105 & \texttt{powertrain.max\_overload\_motor\_pct} & \% & \tierbadge{tier6}{Tier 6 (Exact)} \\
+106 & \texttt{powertrain.max\_overload\_inv\_pct} & \% & \tierbadge{tier6}{Tier 6 (Exact)} \\
+107 & \texttt{thermals.max\_igbt\_temp\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+108 & \texttt{thermals.max\_motor\_temp\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+109 & \texttt{thermals.max\_inverter\_temp\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+110 & \texttt{thermals.max\_oil\_temp\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+111 & \texttt{thermals.pack\_temp\_margin\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+112 & \texttt{battery.cell\_v\_spread\_mv} & mV & \tierbadge{tier6}{Tier 6 (Exact)} \\
+113 & \texttt{battery.voltage\_v} & V & \tierbadge{tier6}{Tier 6 (Exact)} \\
+114 & \texttt{battery.current\_a} & A & \tierbadge{tier6}{Tier 6 (Exact)} \\
+115 & \texttt{battery.pack\_temp\_c} & C & \tierbadge{tier6}{Tier 6 (Exact)} \\
+\end{longtable}
+\end{small}
+\newpage
+\section{Tier 1: High-Estimation State \& Force Observers}
+Signals in this tier rely on drift-prone open-loop integration, unmeasured chassis/aero parameters (such as $C_L A$, $C_D A$, or front/rear lateral load transfer distribution $\text{LLTD}$), or compound physical approximations. Treat outputs as engineering estimates useful for comparative trends and model correlation rather than direct measurements.
+\begin{signalcard}{Rank \#1: Front Axle Slip Angle ($\alpha_f$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.slip\_angle\_front\_deg} \; [deg]
+  \item \textbf{Equation:} \[\alpha_f = \delta_{\mathrm{wheel}} - \arctan\!\left(\tan\!\big(\operatorname{clamp}(\beta, -45^\circ, 45^\circ)\big) + \frac{l_f \, r}{v_x}\right), \quad l_f = L(1 - w_f)\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small ifelse(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps > 1.\allowbreak{}5,\allowbreak{} vd.\allowbreak{}front\_\allowbreak{}wheel\_\allowbreak{}steer\_\allowbreak{}deg - \allowbreak{}degrees(\allowbreak{}atan(\allowbreak{}tan(\allowbreak{}radians(\allowbreak{}clamp(\allowbreak{}vd.\allowbreak{}chassis\_\allowbreak{}beta\_\allowbreak{}deg,\allowbreak{} -45.\allowbreak{}0,\allowbreak{} 45.\allowbreak{}0))) +\allowbreak{} (\allowbreak{}param.\allowbreak{}wheelbase\_\allowbreak{}m * \allowbreak{}(\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac) * \allowbreak{}radians(\allowbreak{}vd.\allowbreak{}yaw\_\allowbreak{}rate\_\allowbreak{}filt\_\allowbreak{}dps)) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 1.\allowbreak{}0))),\allowbreak{} 0.\allowbreak{}0)}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/corner/rigid\_corner.cpp} (lines 33--43, $\alpha = -\operatorname{atan2}(v_{y,\mathrm{tire}}, v_{x,\mathrm{tire}})$) combined with \texttt{models/vehicle/planar\_7dof.cpp} (lines 25--67, rigid-body corner velocity $\mathbf{v}_c = \mathbf{v} + \boldsymbol{\omega}\times\mathbf{r}$); cross-checked with DesignJudges \emph{Reverse Engineering Tires} (Skitter Yaeger, 2026).
+  \item \textbf{Application to PER Data:} Evaluated on PER26/PER27 using the steering-wheel road angle \texttt{vd.front\_wheel\_steer\_deg}, straight-reset integrated sideslip \texttt{vd.chassis\_beta\_deg}, filtered IMU yaw rate \texttt{vd.yaw\_rate\_filt\_dps}, and ground speed \texttt{vd.speed\_mps}. Uses exact trigonometry (no small-angle assumption) for tight FSAE turns and gates below $1.5\,\mathrm{m/s}$ to suppress standstill singularities.
+  \item \textbf{Assumptions \& Error Sources:} Compounds errors from integrated $\beta$ (IMU gyro/accel bias drift between resets), constant linear \texttt{steering\_ratio} (omits Ackermann geometry and static toe), and static CG location $l_f = L(1-w_f)$ without dynamic weight-shift compliance.
+\end{signalcard}
+\begin{signalcard}{Rank \#2: Rear Axle Slip Angle ($\alpha_r$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.slip\_angle\_rear\_deg} \; [deg]
+  \item \textbf{Equation:} \[\alpha_r = -\arctan\!\left(\tan\!\big(\operatorname{clamp}(\beta, -45^\circ, 45^\circ)\big) - \frac{l_r \, r}{v_x}\right), \quad l_r = L \, w_f\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small ifelse(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps > 1.\allowbreak{}5,\allowbreak{} -degrees(\allowbreak{}atan(\allowbreak{}tan(\allowbreak{}radians(\allowbreak{}clamp(\allowbreak{}vd.\allowbreak{}chassis\_\allowbreak{}beta\_\allowbreak{}deg,\allowbreak{} -45.\allowbreak{}0,\allowbreak{} 45.\allowbreak{}0))) - \allowbreak{}(\allowbreak{}param.\allowbreak{}wheelbase\_\allowbreak{}m * \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac * \allowbreak{}radians(\allowbreak{}vd.\allowbreak{}yaw\_\allowbreak{}rate\_\allowbreak{}filt\_\allowbreak{}dps)) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 1.\allowbreak{}0))),\allowbreak{} 0.\allowbreak{}0)}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/corner/rigid\_corner.cpp} (line 43, with $\delta_{\mathrm{rear}} = 0$) and \texttt{models/vehicle/planar\_7dof.cpp} (lines 41--47); cross-checked with DesignJudges \emph{Reverse Engineering Tires}.
+  \item \textbf{Application to PER Data:} Applies the rear axle lever arm $l_r = L w_f$ in ISO 8855 coordinates ($+X$ forward, $+Y$ left, $+Z$ up) so positive $\alpha_r$ in a left turn generates positive $+F_y$ leftward. Gated below $1.5\,\mathrm{m/s}$.
+  \item \textbf{Assumptions \& Error Sources:} Inherits all open-loop integration drift from \texttt{vd.chassis\_beta\_deg} and assumes zero rear static toe, zero rear bump/compliance steer, and rigid tires.
+\end{signalcard}
+\begin{signalcard}{Rank \#3: Chassis Sideslip Angle ($\beta$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.chassis\_beta\_deg} \; [deg]
+  \item \textbf{Equation:} \[\beta(t) = \int_{t_{\mathrm{reset}}}^{t} \dot{\beta}(\tau)\,d\tau, \quad \text{reset to } 0 \text{ when } (|r| < 2^\circ/\mathrm{s} \land |a_y| < 0.08\,g) \lor v_x < 3\,\mathrm{m/s}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small reset\_\allowbreak{}integral(\allowbreak{}vd.\allowbreak{}beta\_\allowbreak{}rate\_\allowbreak{}dps,\allowbreak{} (\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}yaw\_\allowbreak{}rate\_\allowbreak{}filt\_\allowbreak{}dps) < 2.\allowbreak{}0 \&\& abs(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g) < 0.\allowbreak{}08) || vd.\allowbreak{}speed\_\allowbreak{}mps < 3.\allowbreak{}0)}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (Skitter Yaeger, 2026: ``The chassis beta angle is an integration of yaw rate and lateral acceleration \dots Use frequent calculation resets'') reformulated in ISO 8855 sign convention ($\beta = \operatorname{atan2}(v_y, v_x)$).
+  \item \textbf{Application to PER Data:} Integrates \texttt{vd.beta\_rate\_dps} via \texttt{daqcore}'s \texttt{reset\_integral} operator, automatically zeroing $\beta$ on straights and at low speed to bound drift during autocross/endurance laps.
+  \item \textbf{Assumptions \& Error Sources:} Open-loop integration accumulates any small IMU gyro bias, accelerometer cross-axis misalignment, or track camber/banking error during sustained corners (e.g., skidpad). As DesignJudges warns, this is a useful diagnostic observer, not an optical sideslip sensor.
+\end{signalcard}
+\begin{signalcard}{Rank \#4: Chassis Sideslip Rate ($\dot{\beta}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.beta\_rate\_dps} \; [deg/s]
+  \item \textbf{Equation:} \[\dot{\beta} \approx \frac{180}{\pi}\frac{a_y}{\max(v_x, 3.0)} - r \quad [\mathrm{deg/s}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small degrees(\allowbreak{}(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 3.\allowbreak{}0)) - \allowbreak{}vd.\allowbreak{}yaw\_\allowbreak{}rate\_\allowbreak{}filt\_\allowbreak{}dps}
+  \item \textbf{Source:} Planar kinematics ($a_y = \dot{v}_y + v_x r \approx v_x(\dot{\beta} + r)$) in ISO 8855 coordinates; DesignJudges \emph{Reverse Engineering Tires} and \emph{Analyzing Driver Data}.
+  \item \textbf{Application to PER Data:} Uses ISO-polarity-corrected \texttt{vd.ay\_filt\_g} (after multiplying PER26 Izze IMU output by \texttt{param.imu\_accel\_sign} = $-1$) and \texttt{vd.yaw\_rate\_filt\_dps}. Both terms share the same sign in a left turn, so their difference isolates true sideslip rate instead of summing them.
+  \item \textbf{Assumptions \& Error Sources:} Neglects $\dot{v}_x \sin\beta$, chassis roll gravity bleed ($g\sin\phi$) into lateral accelerometer $a_y$, road banking, and the lever-arm offset between the Izze IMU mounting point and the vehicle CG.
+\end{signalcard}
+\begin{signalcard}{Ranks \#5--\#8: 4-Corner Quasi-Static Tire Normal Loads ($F_{z,\mathrm{FL}}, F_{z,\mathrm{FR}}, F_{z,\mathrm{RL}}, F_{z,\mathrm{RR}}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal IDs (4) \& Unit:} \texttt{vd.fz\_fl\_n}, \texttt{vd.fz\_fr\_n}, \texttt{vd.fz\_rl\_n}, \texttt{vd.fz\_rr\_n} \; [N]
+  \item \textbf{Equation:} \[\begin{aligned} F_{z,\mathrm{FL/FR}} &= \max\!\left(\tfrac{1}{2} m g w_f + \tfrac{1}{2} F_{\mathrm{down},f} - \tfrac{1}{2}\Delta F_{z,\mathrm{long}} \mp \Delta F_{z,\mathrm{lat},f},\; 0\right) \\ F_{z,\mathrm{RL/RR}} &= \max\!\left(\tfrac{1}{2} m g (1-w_f) + \tfrac{1}{2} F_{\mathrm{down},r} + \tfrac{1}{2}\Delta F_{z,\mathrm{long}} \mp \Delta F_{z,\mathrm{lat},r},\; 0\right) \end{aligned}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.fz\_fl\_n} = \texttt{\small max(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}9.\allowbreak{}80665 * \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}aero.\allowbreak{}downforce\_\allowbreak{}front\_\allowbreak{}n - \allowbreak{}0.\allowbreak{}5 * \allowbreak{}vd.\allowbreak{}long\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}n - \allowbreak{}vd.\allowbreak{}lat\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}front\_\allowbreak{}n,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.fz\_fr\_n} = \texttt{\small max(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}9.\allowbreak{}80665 * \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}aero.\allowbreak{}downforce\_\allowbreak{}front\_\allowbreak{}n - \allowbreak{}0.\allowbreak{}5 * \allowbreak{}vd.\allowbreak{}long\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}lat\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}front\_\allowbreak{}n,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.fz\_rl\_n} = \texttt{\small max(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}9.\allowbreak{}80665 * \allowbreak{}(\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac) +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}aero.\allowbreak{}downforce\_\allowbreak{}rear\_\allowbreak{}n +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}vd.\allowbreak{}long\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}n - \allowbreak{}vd.\allowbreak{}lat\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}rear\_\allowbreak{}n,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.fz\_rr\_n} = \texttt{\small max(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}9.\allowbreak{}80665 * \allowbreak{}(\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac) +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}aero.\allowbreak{}downforce\_\allowbreak{}rear\_\allowbreak{}n +\allowbreak{} 0.\allowbreak{}5 * \allowbreak{}vd.\allowbreak{}long\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}lat\_\allowbreak{}load\_\allowbreak{}transfer\_\allowbreak{}rear\_\allowbreak{}n,\allowbreak{} 0.\allowbreak{}0)}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/planar\_7dof.cpp} (lines 93--137, \texttt{solveNormalLoads} / \texttt{iterateNormalLoads}) and DesignJudges \emph{Reverse Engineering Tires} + \emph{Critical Specifications For Balance}.
+  \item \textbf{Application to PER Data:} Combines static corner weights, modeled front/rear aerodynamic downforce, longitudinal load transfer (including drag moment), and front/rear lateral load transfer. Conserves $\sum_{i=1}^4 F_{z,i} = m g + F_{\mathrm{down}}$ identically whenever no wheel lifts. Left-turn $+a_y$ transfers load from Left (inside) to Right (outside); forward $+a_x$ transfers load Front $\to$ Rear.
+  \item \textbf{Assumptions \& Error Sources:} Quasi-static planar model: omits vertical bump acceleration $a_z$, sprung/unsprung roll and pitch inertia dynamics, anti-dive/anti-squat transient force paths, chassis torsional compliance, and relies on configurable estimates for $m$, $h_{\mathrm{cg}}$, $C_L A$, $\text{CoP}_f$, and $\text{LLTD}_f$.
+\end{signalcard}
+\begin{signalcard}{Rank \#9: Utilized Lateral Grip Ratio ($\mu_y = |F_y| / F_{z,\mathrm{total}}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.mu\_lat\_total} \; [mu]
+  \item \textbf{Equation:} \[\mu_y = \frac{|F_{y,\mathrm{total}}|}{\max(F_{z,\mathrm{FL}} + F_{z,\mathrm{FR}} + F_{z,\mathrm{RL}} + F_{z,\mathrm{RR}},\; 100)}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small abs(\allowbreak{}vd.\allowbreak{}fy\_\allowbreak{}total\_\allowbreak{}n) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}fz\_\allowbreak{}fl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}fr\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}rl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}rr\_\allowbreak{}n,\allowbreak{} 100.\allowbreak{}0)}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} and \emph{Brake Bias And Stability} (tire load sensitivity $\mu = F_y / F_z$), plus Mech Chief Plot List (\emph{Fy/Fz vs Vx}).
+  \item \textbf{Application to PER Data:} Normalizes total lateral tire force \texttt{vd.fy\_total\_n} by the sum of the four estimated normal loads (which includes aero downforce, making $\mu_y$ vs speed reveal true tire load sensitivity rather than raw $a_y$).
+  \item \textbf{Assumptions \& Error Sources:} Directly sensitive to modeled $C_L A$ at high speed (if $C_L A$ is over-estimated, $\mu_y$ appears artificially lower at speed) and omits road banking and vertical $a_z$ bumps.
+\end{signalcard}
+\begin{signalcard}{Rank \#10: Utilized Longitudinal Grip Ratio ($\mu_x = F_{x,\mathrm{tire}} / F_{z,\mathrm{total}}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.mu\_long\_total} \; [mu]
+  \item \textbf{Equation:} \[\mu_x = \frac{m \, a_x + F_{\mathrm{drag}}}{\max(F_{z,\mathrm{FL}} + F_{z,\mathrm{FR}} + F_{z,\mathrm{RL}} + F_{z,\mathrm{RR}},\; 100)}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ax\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) +\allowbreak{} aero.\allowbreak{}drag\_\allowbreak{}n) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}fz\_\allowbreak{}fl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}fr\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}rl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fz\_\allowbreak{}rr\_\allowbreak{}n,\allowbreak{} 100.\allowbreak{}0)}
+  \item \textbf{Source:} Newton's 2nd law along the longitudinal axis ($F_{x,\mathrm{tire}} = m a_x + F_{\mathrm{drag}}$) from DesignJudges \emph{Critical Specifications For Balance} and \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/planar\_7dof.cpp}.
+  \item \textbf{Application to PER Data:} Uses $m a_x + F_{\mathrm{drag}}$ in the numerator rather than motor-only torque so that $\mu_x$ remains physically valid under acceleration, regenerative braking, and hydraulic friction braking alike.
+  \item \textbf{Assumptions \& Error Sources:} Depends on modeled \texttt{aero.drag\_n} ($C_D A$), modeled $F_z$ ($C_L A$), vehicle mass $m$, and neglects rolling resistance and longitudinal track slope.
+\end{signalcard}
+\begin{signalcard}{Rank \#11: Cumulative Friction Brake Heat Energy ($E_{\mathrm{brake}}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{brakes.energy\_kj} \; [kJ]
+  \item \textbf{Equation:} \[E_{\mathrm{brake}}(t) = \int P_{\mathrm{brake,mech}}(\tau)\,d\tau \quad [\mathrm{kJ}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small integral(\allowbreak{}brakes.\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw)}
+  \item \textbf{Source:} DesignJudges \emph{Hot Braking Topics} (Justin Jang: ``if we integrate the energy put into the brakes over the course of a lap we can then determine the amount of power being put into the brakes'').
+  \item \textbf{Application to PER Data:} Integrates \texttt{brakes.mech\_power\_kw} ($\mathrm{kW} \cdot \mathrm{s} = \mathrm{kJ}$) across the visible viewport or lap to quantify rotor thermal load on PER26 (which lacks IR rotor temperature sensors).
+  \item \textbf{Assumptions \& Error Sources:} Cumulative integral amplifies any persistent bias in \texttt{brakes.mech\_power\_kw} (e.g., accelerometer pitch tilt bias, rolling resistance, or unmodeled aero drag).
+\end{signalcard}
+\begin{signalcard}{Rank \#12: Estimated Friction Brake Heat Power ($P_{\mathrm{brake,mech}}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{brakes.mech\_power\_kw} \; [kW]
+  \item \textbf{Equation:} \[P_{\mathrm{brake,mech}} = \max\!\left(\frac{\max\!\big(-(m a_x + F_{\mathrm{drag}}),\, 0\big) \cdot \max(v_x, 0)}{1000} - \max(-P_{\mathrm{mech,shaft}},\, 0),\; 0\right) \quad [\mathrm{kW}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small max(\allowbreak{}(\allowbreak{}max(\allowbreak{}-(\allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ax\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) +\allowbreak{} aero.\allowbreak{}drag\_\allowbreak{}n),\allowbreak{} 0.\allowbreak{}0) * \allowbreak{}max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 0.\allowbreak{}0)) /\allowbreak{} 1000.\allowbreak{}0 - \allowbreak{}max(\allowbreak{}-powertrain.\allowbreak{}total\_\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 0.\allowbreak{}0),\allowbreak{} 0.\allowbreak{}0)}
+  \item \textbf{Source:} DesignJudges \emph{Hot Braking Topics} ($m a_{\mathrm{decel}} v$) refined with \emph{Reverse Engineering Tires} drag subtraction ($F_{x,\mathrm{brake}} = -(m a_x + F_{\mathrm{drag}})$) and EV regenerative braking subtraction.
+  \item \textbf{Application to PER Data:} Computes total tire braking power from ISO-corrected \texttt{vd.ax\_filt\_g} and speed, subtracts aerodynamic drag deceleration power, and subtracts measured AMK shaft regenerative braking power \texttt{powertrain.total\_mech\_power\_kw}.
+  \item \textbf{Assumptions \& Error Sources:} Residual-power estimate: lumps rolling resistance, gearbox/bearing friction, and cornering scrub drag into friction brake heat whenever $m a_x + F_{\mathrm{drag}} < 0$; also omits rotor-to-pad heat split and cooling.
+\end{signalcard}
+\begin{signalcard}{Ranks \#13--\#14: Front \& Rear Per-Wheel Lateral Load Transfer ($\Delta F_{z,\mathrm{lat},f}, \Delta F_{z,\mathrm{lat},r}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.lat\_load\_transfer\_front\_n}, \texttt{vd.lat\_load\_transfer\_rear\_n} \; [N]
+  \item \textbf{Equation:} \[\Delta F_{z,\mathrm{lat},f} = \text{LLTD}_f \frac{m \, a_y \, h_{\mathrm{cg}}}{t_f}, \qquad \Delta F_{z,\mathrm{lat},r} = (1 - \text{LLTD}_f) \frac{m \, a_y \, h_{\mathrm{cg}}}{t_r}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.lat\_load\_transfer\_front\_n} = \texttt{\small param.\allowbreak{}lltd\_\allowbreak{}front\_\allowbreak{}frac * \allowbreak{}(\allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) * \allowbreak{}param.\allowbreak{}cg\_\allowbreak{}height\_\allowbreak{}m) /\allowbreak{} param.\allowbreak{}track\_\allowbreak{}front\_\allowbreak{}m}
+    \item \texttt{vd.lat\_load\_transfer\_rear\_n} = \texttt{\small (\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}lltd\_\allowbreak{}front\_\allowbreak{}frac) * \allowbreak{}(\allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) * \allowbreak{}param.\allowbreak{}cg\_\allowbreak{}height\_\allowbreak{}m) /\allowbreak{} param.\allowbreak{}track\_\allowbreak{}rear\_\allowbreak{}m}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (``Cornering transfers load from inside to the outside tires: $(M \cdot A \cdot \text{CoM}_Z)/\text{track\_width}$'') + \emph{Critical Specifications For Balance} (roll stiffness / ARB $\text{LLTD}$ split) and \texttt{models/vehicle/planar\_7dof.cpp} (line 110, 50/50 baseline).
+  \item \textbf{Application to PER Data:} Splits total lateral load transfer between front and rear axles via user-tunable \texttt{param.lltd\_front\_frac} (default $0.50$) and applies PER26's asymmetric front/rear track widths ($1.298\,\mathrm{m}$ front, $1.242\,\mathrm{m}$ rear from \texttt{vcu\_init.c}).
+  \item \textbf{Assumptions \& Error Sources:} Assumes a fixed user-supplied $\text{LLTD}_f$ rather than solving coupled roll-center geometry, spring/ARB roll stiffnesses, chassis torsional stiffness, and unsprung mass transfer separately.
+\end{signalcard}
+\begin{signalcard}{Rank \#15: Longitudinal Load Transfer ($\Delta F_{z,\mathrm{long}}$, Front $\to$ Rear)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.long\_load\_transfer\_n} \; [N]
+  \item \textbf{Equation:} \[\Delta F_{z,\mathrm{long}} = \frac{(m \, a_x + F_{\mathrm{drag}}) \, h_{\mathrm{cg}}}{L}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}(\allowbreak{}param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ax\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) +\allowbreak{} aero.\allowbreak{}drag\_\allowbreak{}n) * \allowbreak{}param.\allowbreak{}cg\_\allowbreak{}height\_\allowbreak{}m) /\allowbreak{} param.\allowbreak{}wheelbase\_\allowbreak{}m}
+  \item \textbf{Source:} DesignJudges \emph{Critical Specifications For Balance} (exact equivalence $\frac{F_{\mathrm{tire},x} h_{\mathrm{cg}}}{L} = \frac{(m a_x + F_{\mathrm{drag}}) h_{\mathrm{cg}}}{L}$ when $\text{CoP}_z = \text{CoM}_z$) and \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/planar\_7dof.cpp} (lines 100--116) + \texttt{models/aero/aero.hpp} ($\text{cop\_offset\_z} = 0$).
+  \item \textbf{Application to PER Data:} Uses ISO-corrected \texttt{vd.ax\_filt\_g} plus modeled \texttt{aero.drag\_n}. Positive under acceleration (transfers weight Front $\to$ Rear), negative under braking (Rear $\to$ Front), and identically zero during pure aerodynamic coastdown ($m a_x = -F_{\mathrm{drag}}$).
+  \item \textbf{Assumptions \& Error Sources:} Assumes aerodynamic drag acts at CG height ($\text{CoP}_z = \text{CoM}_z$, matching \texttt{AE27} in \texttt{aero.hpp}); if tall rear wing raises $\text{CoP}_z > \text{CoM}_z$, a small additional rearward drag pitching moment is neglected.
+\end{signalcard}
+\begin{signalcard}{Ranks \#16--\#17: Steady-State Front \& Rear Axle Lateral Forces ($F_{y,f}, F_{y,r}$)}{tier1}{Tier 1 (Highest)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.fy\_front\_n}, \texttt{vd.fy\_rear\_n} \; [N]
+  \item \textbf{Equation:} \[F_{y,f} = F_{y,\mathrm{total}} \, w_f, \qquad F_{y,r} = F_{y,\mathrm{total}} (1 - w_f)\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.fy\_front\_n} = \texttt{\small vd.\allowbreak{}fy\_\allowbreak{}total\_\allowbreak{}n * \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac}
+    \item \texttt{vd.fy\_rear\_n} = \texttt{\small vd.\allowbreak{}fy\_\allowbreak{}total\_\allowbreak{}n * \allowbreak{}(\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}static\_\allowbreak{}front\_\allowbreak{}weight\_\allowbreak{}frac)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (Skitter Yaeger, 2026: ``In steady state, the percentage of lateral force on the front tires is the same as the mass percentage on the front tires'').
+  \item \textbf{Application to PER Data:} Multiplies \texttt{vd.fy\_total\_n} by \texttt{param.static\_front\_weight\_frac} and $(1 - w_f)$ to enable front/rear axle $\alpha$--$F_y$ correlation plots on skidpad and steady corners.
+  \item \textbf{Assumptions \& Error Sources:} Exact only in steady-state yaw equilibrium ($\dot{r} = 0$, zero torque-vectoring yaw moment $M_z = 0$); during turn-in/exit transients, $I_z \dot{r} = F_{y,f} l_f - F_{y,r} l_r + M_z$ shifts the true axle force split.
+\end{signalcard}
+\section{Tier 2: Parametric Aerodynamic \& Idealized Force Models}
+Deterministic algebraic physics equations evaluated directly from measured speed, IMU acceleration, steering, or motor torque, but relying on unmeasured/CFD aero coefficients, constant car+driver mass, or lossless drivetrain idealizations.
+\begin{signalcard}{Ranks \#18--\#19: Modeled Front \& Rear Axle Aerodynamic Downforce ($F_{\mathrm{down},f}, F_{\mathrm{down},r}$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{aero.downforce\_front\_n}, \texttt{aero.downforce\_rear\_n} \; [N]
+  \item \textbf{Equation:} \[F_{\mathrm{down},f} = F_{\mathrm{down}} \cdot \text{CoP}_f, \qquad F_{\mathrm{down},r} = F_{\mathrm{down}} (1 - \text{CoP}_f)\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{aero.downforce\_front\_n} = \texttt{\small aero.\allowbreak{}downforce\_\allowbreak{}n * \allowbreak{}param.\allowbreak{}aero\_\allowbreak{}cop\_\allowbreak{}front\_\allowbreak{}frac}
+    \item \texttt{aero.downforce\_rear\_n} = \texttt{\small aero.\allowbreak{}downforce\_\allowbreak{}n * \allowbreak{}(\allowbreak{}1.\allowbreak{}0 - \allowbreak{}param.\allowbreak{}aero\_\allowbreak{}cop\_\allowbreak{}front\_\allowbreak{}frac)}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/planar\_7dof.cpp} (lines 127--137, where $\text{CoP}_f = w_f + x_{\mathrm{cop}}/L$) and DesignJudges \emph{Critical Specifications For Balance} (constant longitudinal $\text{CoP}$ starting model).
+  \item \textbf{Application to PER Data:} Splits total modeled downforce by \texttt{param.aero\_cop\_front\_frac} ($0.45$ for PER26; $0.46 + 0.065/1.525 = 0.503$ derived from \texttt{AE27} for PER27).
+  \item \textbf{Assumptions \& Error Sources:} Assumes a fixed longitudinal center of pressure independent of ride height, pitch/rake, roll, yaw angle, and ambient wind.
+\end{signalcard}
+\begin{signalcard}{Ranks \#20--\#21: Modeled Total Aerodynamic Downforce \& Drag ($F_{\mathrm{down}}, F_{\mathrm{drag}}$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{aero.downforce\_n}, \texttt{aero.drag\_n} \; [N]
+  \item \textbf{Equation:} \[F_{\mathrm{down}} = \tfrac{1}{2}\rho \, (C_L A) \, \max(v_x, 0)^2, \qquad F_{\mathrm{drag}} = \tfrac{1}{2}\rho \, (C_D A) \, \max(v_x, 0)^2\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{aero.downforce\_n} = \texttt{\small 0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}air\_\allowbreak{}density\_\allowbreak{}kg\_\allowbreak{}m3 * \allowbreak{}param.\allowbreak{}aero\_\allowbreak{}cla * \allowbreak{}(\allowbreak{}max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 0.\allowbreak{}0) \textasciicircum{} 2)}
+    \item \texttt{aero.drag\_n} = \texttt{\small 0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}air\_\allowbreak{}density\_\allowbreak{}kg\_\allowbreak{}m3 * \allowbreak{}param.\allowbreak{}aero\_\allowbreak{}cda * \allowbreak{}(\allowbreak{}max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 0.\allowbreak{}0) \textasciicircum{} 2)}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/aero/aero.hpp} (lines 39--56, \texttt{Aero::evaluate}) and DesignJudges \emph{Reverse Engineering Tires} ($0.5\,\rho\,C_D A\,v^2$).
+  \item \textbf{Application to PER Data:} Evaluated on \texttt{vd.speed\_mps} clamped at $\ge 0$ (matching \texttt{aero.hpp} line 41) using sea-level $\rho = 1.225\,\mathrm{kg/m^3}$ and profile-specific $C_L A$ / $C_D A$ (\texttt{AE27}: $4.5 / 1.5\,\mathrm{m^2}$ for PER27; $3.5 / 1.2\,\mathrm{m^2}$ editable defaults for PER26).
+  \item \textbf{Assumptions \& Error Sources:} Uses ground speed rather than pitot airspeed (no ambient wind compensation) and constant $C_L A, C_D A$ (no pitch/ride-height aero map or yaw drag sensitivity).
+\end{signalcard}
+\begin{signalcard}{Rank \#22: Total Lateral Tire Force ($F_{y,\mathrm{total}}$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.fy\_total\_n} \; [N]
+  \item \textbf{Equation:} \[F_{y,\mathrm{total}} = m \, a_y = m \, (a_{y,\mathrm{filt}} \cdot 9.80665)\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small param.\allowbreak{}mass\_\allowbreak{}kg * \allowbreak{}(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665)}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (``Lateral\_acceleration $\times$ car\_and\_driver\_mass is the total lateral force'') and Newton's 2nd law.
+  \item \textbf{Application to PER Data:} Multiplies \texttt{param.mass\_kg} by ISO-corrected, 5 Hz filtered lateral acceleration \texttt{vd.ay\_filt\_g}.
+  \item \textbf{Assumptions \& Error Sources:} Assumes flat ground (no banking), zero aerodynamic side force, and accurate car+driver mass entry in Settings.
+\end{signalcard}
+\begin{signalcard}{Rank \#23: Torque Vectoring Net Yaw Moment ($M_z$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{powertrain.tv\_yaw\_moment\_nm} \; [Nm]
+  \item \textbf{Equation:} \[M_z = (F_{x,\mathrm{FR}} - F_{x,\mathrm{FL}})\frac{t_f}{2} + (F_{x,\mathrm{RR}} - F_{x,\mathrm{RL}})\frac{t_r}{2}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}vd.\allowbreak{}fx\_\allowbreak{}fr\_\allowbreak{}n - \allowbreak{}vd.\allowbreak{}fx\_\allowbreak{}fl\_\allowbreak{}n) * \allowbreak{}(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}track\_\allowbreak{}front\_\allowbreak{}m) +\allowbreak{} (\allowbreak{}vd.\allowbreak{}fx\_\allowbreak{}rr\_\allowbreak{}n - \allowbreak{}vd.\allowbreak{}fx\_\allowbreak{}rl\_\allowbreak{}n) * \allowbreak{}(\allowbreak{}0.\allowbreak{}5 * \allowbreak{}param.\allowbreak{}track\_\allowbreak{}rear\_\allowbreak{}m)}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}algorithms/control/torque\_allocator.hpp} (lines 28--41) and \texttt{models/vehicle/planar\_7dof.cpp} (ISO 8855 $+Z$ CCW yaw moment sign: right-side $+F_x$ at $y = -t/2$ creates $+M_z$).
+  \item \textbf{Application to PER Data:} Computes differential left-right tractive yaw moment from the four ideal motor tractive forces and PER26's front/rear track widths ($1.298\,\mathrm{m}$ / $1.242\,\mathrm{m}$).
+  \item \textbf{Assumptions \& Error Sources:} Uses small-angle projection on front wheels (omits $\cos\delta$ factor from \texttt{torque\_allocator.hpp}) and inherits lossless motor-to-tire force assumption from \texttt{vd.fx\_*}.
+\end{signalcard}
+\begin{signalcard}{Ranks \#24--\#28: Ideal Per-Wheel \& Total Motor Tractive Force ($F_{x,\mathrm{FL}}, F_{x,\mathrm{FR}}, F_{x,\mathrm{RL}}, F_{x,\mathrm{RR}}, F_{x,\mathrm{total}}$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal IDs (5) \& Unit:} \texttt{vd.total\_tractive\_force\_n}, \texttt{vd.fx\_fl\_n}, \texttt{vd.fx\_fr\_n}, \texttt{vd.fx\_rl\_n}, \texttt{vd.fx\_rr\_n} \; [N]
+  \item \textbf{Equation:} \[F_{x,i} = \frac{\tau_{\mathrm{motor},i} \cdot \mathrm{GR}}{R_w}, \qquad F_{x,\mathrm{total}} = F_{x,\mathrm{FL}} + F_{x,\mathrm{FR}} + F_{x,\mathrm{RL}} + F_{x,\mathrm{RR}}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.total\_tractive\_force\_n} = \texttt{\small vd.\allowbreak{}fx\_\allowbreak{}fl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fx\_\allowbreak{}fr\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fx\_\allowbreak{}rl\_\allowbreak{}n +\allowbreak{} vd.\allowbreak{}fx\_\allowbreak{}rr\_\allowbreak{}n}
+    \item \texttt{vd.fx\_fl\_n} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}fl\_\allowbreak{}nm * \allowbreak{}param.\allowbreak{}gear\_\allowbreak{}ratio /\allowbreak{} param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.fx\_fr\_n} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}fr\_\allowbreak{}nm * \allowbreak{}param.\allowbreak{}gear\_\allowbreak{}ratio /\allowbreak{} param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.fx\_rl\_n} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}rl\_\allowbreak{}nm * \allowbreak{}param.\allowbreak{}gear\_\allowbreak{}ratio /\allowbreak{} param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.fx\_rr\_n} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}rr\_\allowbreak{}nm * \allowbreak{}param.\allowbreak{}gear\_\allowbreak{}ratio /\allowbreak{} param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/dynamics/wheel.hpp} ($\dot{\omega} = (T - F_x R)/I$) and \texttt{models/powertrain/geared\_motor.cpp}, deliberately omitting uncalibrated gearbox efficiency (\texttt{drivetrain\_eff} removed to avoid pure guesswork).
+  \item \textbf{Application to PER Data:} Converts AMK actual motor torque (\texttt{powertrain.torque\_*\_nm}) to ideal tire contact-patch force using firmware-verified \texttt{gear\_ratio} ($12.51$ PER26, $13.0$ PER27) and \texttt{wheel\_radius\_m} ($0.2032\,\mathrm{m}$ PER26, $0.200\,\mathrm{m}$ PER27). Enables Mech Chief's \emph{Fz vs Fx per Tire} plots.
+  \item \textbf{Assumptions \& Error Sources:} Represents ideal lossless motor-driven force only: does not include planetary gearbox losses (typically 5--10\%), rotating wheel/rotor inertia $I_w \dot{\omega}$, or hydraulic friction braking.
+\end{signalcard}
+\begin{signalcard}{Rank \#29: Exact-Trig Oversteer / Understeer Angle ($+\mathrm{OS} / -\mathrm{US}$)}{tier2}{Tier 2 (High-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.understeer\_deg} \; [deg]
+  \item \textbf{Equation:} \[\theta_{\mathrm{OS/US}} = \arctan\!\big(L \, |\kappa|\big) - |\delta_{\mathrm{wheel}}|, \quad \text{for } v_x > 2\,\mathrm{m/s} \land |a_y| > 0.1\,g\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small ifelse(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps > 2.\allowbreak{}0 \&\& abs(\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g) > 0.\allowbreak{}1,\allowbreak{} degrees(\allowbreak{}atan(\allowbreak{}param.\allowbreak{}wheelbase\_\allowbreak{}m * \allowbreak{}abs(\allowbreak{}vd.\allowbreak{}inv\_\allowbreak{}turn\_\allowbreak{}radius\_\allowbreak{}1pm))) - \allowbreak{}abs(\allowbreak{}vd.\allowbreak{}front\_\allowbreak{}wheel\_\allowbreak{}steer\_\allowbreak{}deg),\allowbreak{} 0.\allowbreak{}0)}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (lines 163--166: ``Understeer [rad] = neutral\_steer\_angle $-$ outside\_front\_tire\_angle \dots A negative value is degrees of understeer. A positive value is degrees of oversteer. Use real trig instead of small angle assumption for FSAE'') and \emph{Analyzing Driver Data} (line 69).
+  \item \textbf{Application to PER Data:} Compares exact Ackermann neutral steer angle $\arctan(L |a_y|/v^2)$ against \texttt{vd.front\_wheel\_steer\_deg} (\texttt{SWA / steering\_ratio}). Gated off on straights and low speed to keep scatter/time traces clean.
+  \item \textbf{Assumptions \& Error Sources:} Uses average road-wheel steer $\text{SWA}/\text{SR}$ rather than the exact outside-wheel Ackermann linkage curve, and neglects static front toe and road camber/banking.
+\end{signalcard}
+\section{Tier 3: Kinematic \& Suspension-Geometry Conversions}
+Direct geometric or kinematic transformations of measured sensors using linearized suspension ratios, session static zeros, or cross-generation sensor fallbacks.
+\begin{signalcard}{Ranks \#30--\#31: Front \& Rear Dynamic Ride Height}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.front\_ride\_height\_mm}, \texttt{vd.rear\_ride\_height\_mm} \; [mm]
+  \item \textbf{Equation:} \[h_{\mathrm{front}} = h_{0,\mathrm{front}} - z_{\mathrm{heave},f}, \qquad h_{\mathrm{rear}} = h_{0,\mathrm{rear}} - z_{\mathrm{heave},r}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.front\_ride\_height\_mm} = \texttt{\small param.\allowbreak{}static\_\allowbreak{}rh\_\allowbreak{}front\_\allowbreak{}mm - \allowbreak{}vd.\allowbreak{}front\_\allowbreak{}heave\_\allowbreak{}mm}
+    \item \texttt{vd.rear\_ride\_height\_mm} = \texttt{\small param.\allowbreak{}static\_\allowbreak{}rh\_\allowbreak{}rear\_\allowbreak{}mm - \allowbreak{}vd.\allowbreak{}rear\_\allowbreak{}heave\_\allowbreak{}mm}
+  \end{itemize}
+  \item \textbf{Source:} Standard suspension kinematics and Aero platform validation from DesignJudges \emph{Analyzing Driver Data} and \emph{Critical Specifications For Balance}.
+  \item \textbf{Application to PER Data:} Subtracts positive-in-bump wheel heave (\texttt{vd.front\_heave\_mm}, \texttt{vd.rear\_heave\_mm}) from user-measured static ride heights (\texttt{param.static\_rh\_*\_mm}, default $35\,\mathrm{mm}$). Under braking or downforce, shocks compress ($z_{\mathrm{heave}} > 0$) and ride height drops.
+  \item \textbf{Assumptions \& Error Sources:} Omits vertical tire sidewall compression ($\delta_{\mathrm{tire}} = F_z / k_{\mathrm{tire}}$, with $k_{\mathrm{tire}} = 122.4\,\mathrm{kN/m}$ in \texttt{vertical\_tire.hpp}, roughly $1\,\mathrm{mm}$ per $122\,\mathrm{N}$) and depends on accurate pre-session ruler measurement of $h_0$.
+\end{signalcard}
+\begin{signalcard}{Ranks \#32--\#34: Front Axle, Rear Axle \& Average Chassis Roll Angle ($\phi$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (3) \& Unit:} \texttt{vd.chassis\_roll\_deg}, \texttt{vd.front\_roll\_deg}, \texttt{vd.rear\_roll\_deg} \; [deg]
+  \item \textbf{Equation:} \[\phi_f = \arctan\!\left(\frac{\big((L_{\mathrm{FL}} - L_{0,\mathrm{FL}}) - (L_{\mathrm{FR}} - L_{0,\mathrm{FR}})\big)/\mathrm{MR}_f}{1000\,t_f}\right), \quad \phi_{\mathrm{chassis}} = \tfrac{1}{2}(\phi_f + \phi_r)\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.chassis\_roll\_deg} = \texttt{\small 0.\allowbreak{}5 * \allowbreak{}(\allowbreak{}vd.\allowbreak{}front\_\allowbreak{}roll\_\allowbreak{}deg +\allowbreak{} vd.\allowbreak{}rear\_\allowbreak{}roll\_\allowbreak{}deg)}
+    \item \texttt{vd.front\_roll\_deg} = \texttt{\small degrees(\allowbreak{}atan(\allowbreak{}(\allowbreak{}(\allowbreak{}(\allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}left - \allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}fl\_\allowbreak{}mm) - \allowbreak{}(\allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}right - \allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}fr\_\allowbreak{}mm)) /\allowbreak{} param.\allowbreak{}mr\_\allowbreak{}front) /\allowbreak{} (\allowbreak{}param.\allowbreak{}track\_\allowbreak{}front\_\allowbreak{}m * \allowbreak{}1000.\allowbreak{}0)))}
+    \item \texttt{vd.rear\_roll\_deg} = \texttt{\small degrees(\allowbreak{}atan(\allowbreak{}(\allowbreak{}(\allowbreak{}(\allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}left - \allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}rl\_\allowbreak{}mm) - \allowbreak{}(\allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}right - \allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}rr\_\allowbreak{}mm)) /\allowbreak{} param.\allowbreak{}mr\_\allowbreak{}rear) /\allowbreak{} (\allowbreak{}param.\allowbreak{}track\_\allowbreak{}rear\_\allowbreak{}m * \allowbreak{}1000.\allowbreak{}0)))}
+  \end{itemize}
+  \item \textbf{Source:} ISO 8855 roll convention from \texttt{modeling-and-simulation/\allowbreak{}models/suspension/ride\_kinematics.py} (lines 29--41: $+\phi$ rolls chassis right) + \texttt{kinematics\_table.npz} motion ratio + Mech Chief Plot List (\emph{Chassis roll vs ay}).
+  \item \textbf{Application to PER Data:} Because PER26 shockpots measure eye-to-eye shock length (\texttt{driveline/main.c}), right-wheel compression during a left turn ($+a_y$) decreases $L_{\mathrm{FR}}$ and increases $L_{\mathrm{FL}}$, yielding positive $\phi$ (roll right). Divides by motion ratio $\mathrm{MR} = dL/dz$ ($1.05$ PER26; $1.04/1.02$ PER27).
+  \item \textbf{Assumptions \& Error Sources:} Measures suspension-only roll relative to wheel centers (omits tire vertical compliance roll), assumes constant nominal MR, and requires healthy shockpots on both sides (note: RR shockpot pegged at $145\,\mathrm{mm}$ on some 2026-09-06 logs offsets $\phi_r$ and $\phi_{\mathrm{chassis}}$).
+\end{signalcard}
+\begin{signalcard}{Ranks \#35--\#36: Chassis Pitch Angle ($\theta$) \& Front-Minus-Rear Heave Delta}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.pitch\_angle\_deg}, \texttt{vd.pitch\_shockpot\_delta\_mm} \; [deg, mm]
+  \item \textbf{Equation:} \[\Delta z_{\mathrm{pitch}} = z_{\mathrm{heave},f} - z_{\mathrm{heave},r}, \qquad \theta = \arctan\!\left(\frac{\Delta z_{\mathrm{pitch}}}{1000\,L}\right)\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.pitch\_angle\_deg} = \texttt{\small degrees(\allowbreak{}atan(\allowbreak{}vd.\allowbreak{}pitch\_\allowbreak{}shockpot\_\allowbreak{}delta\_\allowbreak{}mm /\allowbreak{} (\allowbreak{}param.\allowbreak{}wheelbase\_\allowbreak{}m * \allowbreak{}1000.\allowbreak{}0)))}
+    \item \texttt{vd.pitch\_shockpot\_delta\_mm} = \texttt{\small vd.\allowbreak{}front\_\allowbreak{}heave\_\allowbreak{}mm - \allowbreak{}vd.\allowbreak{}rear\_\allowbreak{}heave\_\allowbreak{}mm}
+  \end{itemize}
+  \item \textbf{Source:} ISO 8855 pitch convention from \texttt{modeling-and-simulation/\allowbreak{}models/suspension/ride\_kinematics.py} ($+\theta$ pitches nose down) and Mech Chief Plot List (\emph{Delta of Shock pot f/r vs Long LT}).
+  \item \textbf{Application to PER Data:} Positive during braking (front bump $>$ rear bump $\Rightarrow$ nose dive), negative during acceleration (squat). Divided by wheelbase $L$ in mm for exact pitch angle.
+  \item \textbf{Assumptions \& Error Sources:} Omits front/rear tire vertical deflection difference and inherits any shockpot zero offset or disconnected corner sensor.
+\end{signalcard}
+\begin{signalcard}{Ranks \#37--\#38: Front \& Rear Wheel Bump Heave ($z_{\mathrm{heave},f}, z_{\mathrm{heave},r}$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.front\_heave\_mm}, \texttt{vd.rear\_heave\_mm} \; [mm]
+  \item \textbf{Equation:} \[z_{\mathrm{heave},f} = \frac{(L_{0,\mathrm{FL}} - L_{\mathrm{FL}}) + (L_{0,\mathrm{FR}} - L_{\mathrm{FR}})}{2\,\mathrm{MR}_f}, \qquad z_{\mathrm{heave},r} = \frac{(L_{0,\mathrm{RL}} - L_{\mathrm{RL}}) + (L_{0,\mathrm{RR}} - L_{\mathrm{RR}})}{2\,\mathrm{MR}_r}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.front\_heave\_mm} = \texttt{\small 0.\allowbreak{}5 * \allowbreak{}(\allowbreak{}(\allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}fl\_\allowbreak{}mm - \allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}left) +\allowbreak{} (\allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}fr\_\allowbreak{}mm - \allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}right)) /\allowbreak{} param.\allowbreak{}mr\_\allowbreak{}front}
+    \item \texttt{vd.rear\_heave\_mm} = \texttt{\small 0.\allowbreak{}5 * \allowbreak{}(\allowbreak{}(\allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}rl\_\allowbreak{}mm - \allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}left) +\allowbreak{} (\allowbreak{}param.\allowbreak{}shock\_\allowbreak{}zero\_\allowbreak{}rr\_\allowbreak{}mm - \allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}right)) /\allowbreak{} param.\allowbreak{}mr\_\allowbreak{}rear}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{firmware/source/driveline/main.c} (lines 185--196: shockpot outputs eye-to-eye length $L \in [145, 220]\,\mathrm{mm}$, shorter = bump) and \texttt{modeling-and-simulation/\allowbreak{}models/suspension/data/kinematics\_table.npz} ($dL/ds = -1.038$ front, $-1.021$ rear; PER26 nominal $\mathrm{MR} = 1.05$).
+  \item \textbf{Application to PER Data:} Converts left/right shockpot eye-to-eye lengths into positive-in-bump wheel vertical travel relative to static zero lengths $L_0$.
+  \item \textbf{Assumptions \& Error Sources:} Linearizes the rocker linkage using nominal MR (actual PER27 linkage table varies $\sim\pm 2\%$ from bump to droop) and depends on static zero calibration $L_0$.
+\end{signalcard}
+\begin{signalcard}{Rank \#39: Average Front Road-Wheel Steer Angle ($\delta_{\mathrm{wheel}}$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.front\_wheel\_steer\_deg} \; [deg]
+  \item \textbf{Equation:} \[\delta_{\mathrm{wheel}} = \frac{\mathrm{SWA}}{\mathrm{SR}}\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small coalesce(\allowbreak{}LWS\_\allowbreak{}Standard.\allowbreak{}LWS\_\allowbreak{}ANGLE,\allowbreak{} steering\_\allowbreak{}angle.\allowbreak{}angle) /\allowbreak{} param.\allowbreak{}steering\_\allowbreak{}ratio}
+  \item \textbf{Source:} DesignJudges \emph{Ackermann Effects On Understeer/Oversteer Gradients} (Bill Cobb: $\delta = \mathrm{SWA}/\text{Steer Ratio}$) with PER26 ratio $\mathrm{SR} = 7.7$ cross-validated from \texttt{firmware/source/torque\_vector/vcu/vcu\_init.c} ($7.77$) and \texttt{2026-09-06} low-speed telemetry ($7.68$ median).
+  \item \textbf{Application to PER Data:} Divides \texttt{coalesce(LWS\_Standard.LWS\_ANGLE, steering\_angle.angle)} by \texttt{param.steering\_ratio}.
+  \item \textbf{Assumptions \& Error Sources:} Linear average approximation; ignores left/right Ackermann divergence and rack nonlinearity at large steering lock.
+\end{signalcard}
+\begin{signalcard}{Rank \#40: Instantaneous Path Curvature ($\kappa = 1/R$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.inv\_turn\_radius\_1pm} \; [1/m]
+  \item \textbf{Equation:} \[\kappa = \frac{1}{R} = \frac{a_y}{\max(v_x^2,\; 4.0)} \quad [\mathrm{m}^{-1}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}vd.\allowbreak{}ay\_\allowbreak{}filt\_\allowbreak{}g * \allowbreak{}9.\allowbreak{}80665) /\allowbreak{} max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps \textasciicircum{} 2,\allowbreak{} 4.\allowbreak{}0)}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (line 163: ``The inverse corner radius $1/r$ must be calculated from $\text{lateral\_acceleration} / \text{velocity}^2$'').
+  \item \textbf{Application to PER Data:} Evaluated using ISO-corrected \texttt{vd.ay\_filt\_g} and \texttt{vd.speed\_mps}, floored at $v^2 \ge 4\,\mathrm{m^2/s^2}$ ($v \ge 2\,\mathrm{m/s}$) to prevent divergence at low speed.
+  \item \textbf{Assumptions \& Error Sources:} Exact for flat steady-state circular paths; affected by banking, transient sideslip rate $v_x \dot{\beta}$, and clamped below $2\,\mathrm{m/s}$.
+\end{signalcard}
+\begin{signalcard}{Ranks \#41--\#44: 4-Corner Longitudinal Slip Ratio ($\kappa_{\mathrm{FL}}, \kappa_{\mathrm{FR}}, \kappa_{\mathrm{RL}}, \kappa_{\mathrm{RR}}$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (4) \& Unit:} \texttt{vd.slip\_ratio\_fl\_pct}, \texttt{vd.slip\_ratio\_fr\_pct}, \texttt{vd.slip\_ratio\_rl\_pct}, \texttt{vd.slip\_ratio\_rr\_pct} \; [\%]
+  \item \textbf{Equation:} \[\kappa_i = 100 \cdot \frac{R_w \omega_i - v_x}{\max\!\big(|v_x|,\; |R_w \omega_i|,\; 0.1\big)} \quad [\%], \quad \text{gated for } \max(|v_x|, |R_w \omega_i|) > 0.5\,\mathrm{m/s}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.slip\_ratio\_fl\_pct} = \texttt{\small ifelse(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fl\_\allowbreak{}mps)) > 0.\allowbreak{}5,\allowbreak{} 100.\allowbreak{}0 * \allowbreak{}vd.\allowbreak{}slip\_\allowbreak{}vel\_\allowbreak{}fl\_\allowbreak{}mps /\allowbreak{} max(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fl\_\allowbreak{}mps)),\allowbreak{} 0.\allowbreak{}1),\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.slip\_ratio\_fr\_pct} = \texttt{\small ifelse(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fr\_\allowbreak{}mps)) > 0.\allowbreak{}5,\allowbreak{} 100.\allowbreak{}0 * \allowbreak{}vd.\allowbreak{}slip\_\allowbreak{}vel\_\allowbreak{}fr\_\allowbreak{}mps /\allowbreak{} max(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fr\_\allowbreak{}mps)),\allowbreak{} 0.\allowbreak{}1),\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.slip\_ratio\_rl\_pct} = \texttt{\small ifelse(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rl\_\allowbreak{}mps)) > 0.\allowbreak{}5,\allowbreak{} 100.\allowbreak{}0 * \allowbreak{}vd.\allowbreak{}slip\_\allowbreak{}vel\_\allowbreak{}rl\_\allowbreak{}mps /\allowbreak{} max(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rl\_\allowbreak{}mps)),\allowbreak{} 0.\allowbreak{}1),\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.slip\_ratio\_rr\_pct} = \texttt{\small ifelse(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rr\_\allowbreak{}mps)) > 0.\allowbreak{}5,\allowbreak{} 100.\allowbreak{}0 * \allowbreak{}vd.\allowbreak{}slip\_\allowbreak{}vel\_\allowbreak{}rr\_\allowbreak{}mps /\allowbreak{} max(\allowbreak{}max(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps),\allowbreak{} abs(\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rr\_\allowbreak{}mps)),\allowbreak{} 0.\allowbreak{}1),\allowbreak{} 0.\allowbreak{}0)}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/full\_14dof.py} (lines 145--153, symmetric SAE/ISO slip regularization).
+  \item \textbf{Application to PER Data:} Compares each corner's linear tire surface speed \texttt{vd.wheel\_speed\_*\_mps} against vehicle ground speed \texttt{vd.speed\_mps}. Bounded cleanly in $[-100\%, +100\%]$ during both launch wheelspin and lockup.
+  \item \textbf{Assumptions \& Error Sources:} Uses chassis-center GPS speed $v_x$ rather than each corner's local velocity $v_x \pm r\,(t/2)$ (so inside/outside wheels show geometric differential speed in tight turns) and assumes constant loaded tire radius $R_w$.
+\end{signalcard}
+\begin{signalcard}{Ranks \#45--\#48: 4-Corner Tire Longitudinal Slip Velocity ($v_{\mathrm{slip},i}$)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (4) \& Unit:} \texttt{vd.slip\_vel\_fl\_mps}, \texttt{vd.slip\_vel\_fr\_mps}, \texttt{vd.slip\_vel\_rl\_mps}, \texttt{vd.slip\_vel\_rr\_mps} \; [m/s]
+  \item \textbf{Equation:} \[v_{\mathrm{slip},i} = R_w \omega_i - v_x \quad [\mathrm{m/s}]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.slip\_vel\_fl\_mps} = \texttt{\small vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fl\_\allowbreak{}mps - \allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps}
+    \item \texttt{vd.slip\_vel\_fr\_mps} = \texttt{\small vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fr\_\allowbreak{}mps - \allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps}
+    \item \texttt{vd.slip\_vel\_rl\_mps} = \texttt{\small vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rl\_\allowbreak{}mps - \allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps}
+    \item \texttt{vd.slip\_vel\_rr\_mps} = \texttt{\small vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rr\_\allowbreak{}mps - \allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (Skitter Yaeger, 2026: ``the speed a tire is slipping across a surface is a much better target to hold constant than slip ratio percentage'').
+  \item \textbf{Application to PER Data:} Subtracts \texttt{vd.speed\_mps} from each corner's surface speed \texttt{vd.wheel\_speed\_*\_mps}.
+  \item \textbf{Assumptions \& Error Sources:} Same corner track-width kinematic offset ($\pm r \, t/2$) during sharp cornering and minor tire loaded-radius variation; also collapses to zero if GPS drops out and \texttt{vd.speed\_mps} falls back to wheel average.
+\end{signalcard}
+\begin{signalcard}{Rank \#49: Brake Line Pressure (with Pedal \% Fallback)}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal ID \& Unit:} \texttt{brakes.pressure\_psi} \; [psi]
+  \item \textbf{Equation:} \[p_{\mathrm{brake}} = \operatorname{coalesce}\!\big(\texttt{brake\_pressure.brake\_pressure},\; \texttt{pedals.brake}\big)\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small coalesce(\allowbreak{}brake\_\allowbreak{}pressure.\allowbreak{}brake\_\allowbreak{}pressure,\allowbreak{} pedals.\allowbreak{}brake)}
+  \item \textbf{Source:} PER CAN schema compatibility across PER26 (no hydraulic pressure sensor on CAN; logs \texttt{pedals.brake} in \%) and PER27 / future pressure transducer.
+  \item \textbf{Application to PER Data:} Provides a unified braking-effort channel for workspace scatter filters and plots without breaking PER26 logs.
+  \item \textbf{Assumptions \& Error Sources:} When \texttt{brake\_pressure.brake\_pressure} is absent (as on PER26), this channel reports brake pedal travel/BSE percentage ($0$--$100\%$) rather than physical hydraulic \texttt{psi}.
+\end{signalcard}
+\begin{signalcard}{Ranks \#50--\#51: Usable SOC Change ($\Delta\mathrm{SOC}$) \& Instantaneous Pack C-Rate}{tier3}{Tier 3 (Moderate)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{battery.soc\_delta\_pct}, \texttt{battery.c\_rate} \; [\%, C]
+  \item \textbf{Equation:} \[\mathrm{C\text{-}rate} = \frac{P_{\mathrm{DC}}}{E_{\mathrm{usable}}}, \qquad \Delta\mathrm{SOC} = -100 \cdot \frac{E_{\mathrm{net}}}{E_{\mathrm{usable}}} \quad [\%]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{battery.soc\_delta\_pct} = \texttt{\small -100.\allowbreak{}0 * \allowbreak{}battery.\allowbreak{}energy\_\allowbreak{}kwh /\allowbreak{} max(\allowbreak{}param.\allowbreak{}pack\_\allowbreak{}usable\_\allowbreak{}kwh,\allowbreak{} 0.\allowbreak{}1)}
+    \item \texttt{battery.c\_rate} = \texttt{\small battery.\allowbreak{}power\_\allowbreak{}kw /\allowbreak{} max(\allowbreak{}param.\allowbreak{}pack\_\allowbreak{}usable\_\allowbreak{}kwh,\allowbreak{} 0.\allowbreak{}1)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{EV Performance Fundamentals} (Skitter Yaeger, 2026: ``C-rate = kW / kWh \dots built around the concept of total pack energy, not Ah'').
+  \item \textbf{Application to PER Data:} Normalizes measured DC power \texttt{battery.power\_kw} and cumulative energy \texttt{battery.energy\_kwh} by configurable \texttt{param.pack\_usable\_kwh} (default $6.5\,\mathrm{kWh}$).
+  \item \textbf{Assumptions \& Error Sources:} True usable pack capacity varies with cell age, pack temperature, and high-C discharge voltage sag; \texttt{param.pack\_usable\_kwh} is a nominal constant.
+\end{signalcard}
+\section{Tier 4: Filtered, Differentiated, Integrated \& Threshold Telemetry}
+Direct signal-processing operations (zero-phase filtering, numerical differentiation, integration, or engineering threshold classifiers) applied to raw CAN sensors without vehicle physics models.
+\begin{signalcard}{Ranks \#52--\#53: Driver Coasting \& Pedal Overlap Flags}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{driver.coasting\_flag}, \texttt{driver.pedal\_overlap\_flag} \; [\emph{unitless}]
+  \item \textbf{Equation:} \[\begin{aligned} \text{coasting} &= (\text{throttle} < 3\%) \land (\text{brake} < 3\%) \land (v_x > 3\,\mathrm{m/s}) \\ \text{overlap} &= (\text{throttle} > 5\%) \land (\text{brake} > 5\%) \end{aligned}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{driver.coasting\_flag} = \texttt{\small (\allowbreak{}pedals.\allowbreak{}throttle < 3.\allowbreak{}0) \&\& (\allowbreak{}pedals.\allowbreak{}brake < 3.\allowbreak{}0) \&\& (\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps > 3.\allowbreak{}0)}
+    \item \texttt{driver.pedal\_overlap\_flag} = \texttt{\small (\allowbreak{}pedals.\allowbreak{}throttle > 5.\allowbreak{}0) \&\& (\allowbreak{}pedals.\allowbreak{}brake > 5.\allowbreak{}0)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (identifying coasting gaps between braking and turn-in and unintentional throttle/brake overlap).
+  \item \textbf{Application to PER Data:} Evaluated directly on \texttt{pedals.throttle}, \texttt{pedals.brake} (ignoring PER26's static 100\% \texttt{pedals.regen} dial), and \texttt{vd.speed\_mps}.
+  \item \textbf{Assumptions \& Error Sources:} Uses fixed engineering deadband thresholds ($3\%$, $5\%$, $3\,\mathrm{m/s}$) to reject pedal sensor noise.
+\end{signalcard}
+\begin{signalcard}{Ranks \#54--\#61: 4-Corner Low-Speed \& High-Speed Damper Velocity Bands (8 Channels)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal IDs (8) \& Unit:} \texttt{vd.damper\_vel\_fl\_low\_mms}, \texttt{vd.damper\_vel\_fl\_high\_mms}, \texttt{vd.damper\_vel\_fr\_low\_mms}, \texttt{vd.damper\_vel\_fr\_high\_mms}, \texttt{vd.damper\_vel\_rl\_low\_mms}, \texttt{vd.damper\_vel\_rl\_high\_mms}, \texttt{vd.damper\_vel\_rr\_low\_mms}, \texttt{vd.damper\_vel\_rr\_high\_mms} \; [mm/s]
+  \item \textbf{Equation:} \[v_{\mathrm{low},i} = \begin{cases} \dot{L}_i & |\dot{L}_i| \le v_{\mathrm{th}} \\ 0 & \text{otherwise} \end{cases}, \qquad v_{\mathrm{high},i} = \begin{cases} \dot{L}_i & |\dot{L}_i| > v_{\mathrm{th}} \\ 0 & \text{otherwise} \end{cases}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.damper\_vel\_fl\_low\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fl\_\allowbreak{}mms) <= param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fl\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_fl\_high\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fl\_\allowbreak{}mms) > param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fl\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_fr\_low\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fr\_\allowbreak{}mms) <= param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fr\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_fr\_high\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fr\_\allowbreak{}mms) > param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}fr\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_rl\_low\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rl\_\allowbreak{}mms) <= param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rl\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_rl\_high\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rl\_\allowbreak{}mms) > param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rl\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_rr\_low\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rr\_\allowbreak{}mms) <= param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rr\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+    \item \texttt{vd.damper\_vel\_rr\_high\_mms} = \texttt{\small ifelse(\allowbreak{}abs(\allowbreak{}vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rr\_\allowbreak{}mms) > param.\allowbreak{}damper\_\allowbreak{}high\_\allowbreak{}speed\_\allowbreak{}thresh\_\allowbreak{}mms,\allowbreak{} vd.\allowbreak{}damper\_\allowbreak{}vel\_\allowbreak{}rr\_\allowbreak{}mms,\allowbreak{} 0.\allowbreak{}0)}
+  \end{itemize}
+  \item \textbf{Source:} Mech Chief Plot List (\emph{shock pot velocity split into high and low speed vs time}) and standard motorsport damper analysis ($v_{\mathrm{th}} = 25\,\mathrm{mm/s}$ low/high speed knee).
+  \item \textbf{Application to PER Data:} Splits each corner's damper velocity \texttt{vd.damper\_vel\_*\_mms} using configurable \texttt{param.damper\_high\_speed\_thresh\_mms} ($25\,\mathrm{mm/s}$ default).
+  \item \textbf{Assumptions \& Error Sources:} Hard threshold split; sensitive to ADC quantization noise in differentiated shockpot readings and the chosen cutoff velocity.
+\end{signalcard}
+\begin{signalcard}{Ranks \#62--\#65: 4-Corner Damper Velocity ($\dot{L}_{\mathrm{FL}}, \dot{L}_{\mathrm{FR}}, \dot{L}_{\mathrm{RL}}, \dot{L}_{\mathrm{RR}}$)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal IDs (4) \& Unit:} \texttt{vd.damper\_vel\_fl\_mms}, \texttt{vd.damper\_vel\_fr\_mms}, \texttt{vd.damper\_vel\_rl\_mms}, \texttt{vd.damper\_vel\_rr\_mms} \; [mm/s]
+  \item \textbf{Equation:} \[\dot{L}_i(t) = \frac{d L_i}{dt}\bigg|_{\Delta t = 30\,\mathrm{ms}} \quad [\mathrm{mm/s}]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.damper\_vel\_fl\_mms} = \texttt{\small derivative(\allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}left,\allowbreak{} 30)}
+    \item \texttt{vd.damper\_vel\_fr\_mms} = \texttt{\small derivative(\allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}right,\allowbreak{} 30)}
+    \item \texttt{vd.damper\_vel\_rl\_mms} = \texttt{\small derivative(\allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}left,\allowbreak{} 30)}
+    \item \texttt{vd.damper\_vel\_rr\_mms} = \texttt{\small derivative(\allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}right,\allowbreak{} 30)}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/vehicle/full\_14dof.py} (\texttt{coilover\_velocity} = $\dot{L}$, negative in bump compression, positive in rebound extension) and \texttt{models/dynamics/spring\_damper.hpp}.
+  \item \textbf{Application to PER Data:} Computes a 30\,ms windowed central/backward finite-difference time derivative via \texttt{daqcore}'s \texttt{derivative(..., 30)} on \texttt{front\_shockpots.\{left,right\}} and \texttt{rear\_shockpots.\{left,right\}}.
+  \item \textbf{Assumptions \& Error Sources:} Numerical differentiation amplifies shockpot ADC quantization noise; the 30\,ms smoothing window attenuates very-high-frequency curb spikes above $\sim 16\,\mathrm{Hz}$.
+\end{signalcard}
+\begin{signalcard}{Rank \#66: Yaw Acceleration / ``Twitchiness'' ($\dot{r}$)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.yaw\_accel\_dps2} \; [deg/s\textasciicircum{}2]
+  \item \textbf{Equation:} \[\dot{r}(t) = \frac{d r_{\mathrm{filt}}}{dt}\bigg|_{\Delta t = 50\,\mathrm{ms}} \quad [\mathrm{deg/s^2}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small derivative(\allowbreak{}vd.\allowbreak{}yaw\_\allowbreak{}rate\_\allowbreak{}filt\_\allowbreak{}dps,\allowbreak{} 50)}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (Skitter Yaeger, 2026: ``The derivative of yaw rate is the best way I've found to quantify twitchiness'') and \emph{Reverse Engineering Tires}.
+  \item \textbf{Application to PER Data:} Takes a 50\,ms windowed derivative of 5 Hz filtered \texttt{vd.yaw\_rate\_filt\_dps}.
+  \item \textbf{Assumptions \& Error Sources:} Peak amplitudes depend mildly on the 5 Hz pre-filter and 50\,ms differentiation window.
+\end{signalcard}
+\begin{signalcard}{Rank \#67: Signed Steering Wheel Rate ($\dot{\mathrm{SWA}}$)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.steering\_rate\_dps} \; [deg/s]
+  \item \textbf{Equation:} \[\dot{\delta}_{\mathrm{SWA}}(t) = \frac{d\,\mathrm{SWA}}{dt}\bigg|_{\Delta t = 40\,\mathrm{ms}} \quad [\mathrm{deg/s}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small derivative(\allowbreak{}coalesce(\allowbreak{}LWS\_\allowbreak{}Standard.\allowbreak{}LWS\_\allowbreak{}ANGLE,\allowbreak{} steering\_\allowbreak{}angle.\allowbreak{}angle),\allowbreak{} 40)}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (``Steering derivative is how fast the steering wheel is moving \dots sawing at the wheel'').
+  \item \textbf{Application to PER Data:} 40\,ms windowed derivative on \texttt{coalesce(LWS\_Standard.LWS\_ANGLE, steering\_angle.angle)}.
+  \item \textbf{Assumptions \& Error Sources:} Sensitive to LWS quantization ($0.1^\circ$ resolution) over short windows; 40\,ms window balances smoothness and responsiveness.
+\end{signalcard}
+\begin{signalcard}{Ranks \#68--\#70: Zero-Phase Filtered Longitudinal Accel, Lateral Accel \& Yaw Rate}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal IDs (3) \& Unit:} \texttt{vd.ax\_filt\_g}, \texttt{vd.ay\_filt\_g}, \texttt{vd.yaw\_rate\_filt\_dps} \; [deg/s, g]
+  \item \textbf{Equation:} \[a_{x,\mathrm{filt}} = \mathcal{F}_{5\,\mathrm{Hz}}\!\big(s_{\mathrm{imu}}\,a_{x,\mathrm{raw}}\big), \quad a_{y,\mathrm{filt}} = \mathcal{F}_{5\,\mathrm{Hz}}\!\big(s_{\mathrm{imu}}\,a_{y,\mathrm{raw}}\big), \quad r_{\mathrm{filt}} = \mathcal{F}_{5\,\mathrm{Hz}}(r_{\mathrm{raw}})\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.ax\_filt\_g} = \texttt{\small filtfilt\_\allowbreak{}lowpass(\allowbreak{}param.\allowbreak{}imu\_\allowbreak{}accel\_\allowbreak{}sign * \allowbreak{}IMU\_\allowbreak{}acceleration.\allowbreak{}X\_\allowbreak{}axis,\allowbreak{} 5.\allowbreak{}0)}
+    \item \texttt{vd.ay\_filt\_g} = \texttt{\small filtfilt\_\allowbreak{}lowpass(\allowbreak{}param.\allowbreak{}imu\_\allowbreak{}accel\_\allowbreak{}sign * \allowbreak{}IMU\_\allowbreak{}acceleration.\allowbreak{}Y\_\allowbreak{}axis,\allowbreak{} 5.\allowbreak{}0)}
+    \item \texttt{vd.yaw\_rate\_filt\_dps} = \texttt{\small filtfilt\_\allowbreak{}lowpass(\allowbreak{}IMU\_\allowbreak{}angular\_\allowbreak{}rate.\allowbreak{}Z\_\allowbreak{}axis,\allowbreak{} 5.\allowbreak{}0)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Reverse Engineering Tires} (line 226: filter noisy accelerometers near ride frequency rather than 50--200 Hz) + \texttt{firmware/source/torque\_vector/sensors/imu.c} (ISO 8855 frame polarity).
+  \item \textbf{Application to PER Data:} Applies forward-backward zero-phase 5 Hz Butterworth/exponential lowpass (\texttt{filtfilt\_lowpass}) so filtered channels have zero phase lag against steering and speed. Multiplies PER26 accelerometer axes by \texttt{param.imu\_accel\_sign} = $-1$ to map Izze proper acceleration ($g - a$) to ISO 8855 inertial acceleration ($+a_x$ forward, $+a_y$ left).
+  \item \textbf{Assumptions \& Error Sources:} 5 Hz cutoff removes high-frequency vibration/curb chatter while preserving vehicle handling dynamics; small residual zero-offset bias in raw IMU sensors is not auto-zeroed.
+\end{signalcard}
+\begin{signalcard}{Rank \#71: Cumulative Distance Traveled ($s$)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.total\_distance\_m} \; [m]
+  \item \textbf{Equation:} \[s(t) = \int \max(v_x(\tau),\, 0)\,d\tau \quad [\mathrm{m}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small integral(\allowbreak{}max(\allowbreak{}vd.\allowbreak{}speed\_\allowbreak{}mps,\allowbreak{} 0.\allowbreak{}0))}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (distance-domain alignment of laps and stints).
+  \item \textbf{Application to PER Data:} Trapezoidal integration of \texttt{vd.speed\_mps} across the queried window (pauses cleanly across data gaps).
+  \item \textbf{Assumptions \& Error Sources:} Minor GPS speed noise at standstill or wheel-radius error (when falling back to wheel speed) can add a few meters of drift over a full session.
+\end{signalcard}
+\begin{signalcard}{Ranks \#72--\#73: Measured DC-to-Shaft Efficiency \& Heat Dissipation ($\eta_{\mathrm{pt}}, P_{\mathrm{loss}}$)}{tier4}{Tier 4 (Low-Mod)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{powertrain.efficiency\_pct}, \texttt{powertrain.heat\_loss\_kw} \; [\%, kW]
+  \item \textbf{Equation:} \[\eta_{\mathrm{pt}} = \begin{cases} \operatorname{clamp}\!\big(100\frac{P_{\mathrm{mech}}}{P_{\mathrm{DC}}},\,0,\,100\big) & P_{\mathrm{DC}} > 2\,\mathrm{kW} \\ \operatorname{clamp}\!\big(100\frac{P_{\mathrm{DC}}}{P_{\mathrm{mech}}},\,0,\,100\big) & P_{\mathrm{mech}} < -2\,\mathrm{kW} \\ 0 & \text{otherwise} \end{cases}, \qquad P_{\mathrm{loss}} = |P_{\mathrm{DC}} - P_{\mathrm{mech}}|\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{powertrain.efficiency\_pct} = \texttt{\small ifelse(\allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw > 2.\allowbreak{}0,\allowbreak{} clamp(\allowbreak{}100.\allowbreak{}0 * \allowbreak{}powertrain.\allowbreak{}total\_\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw /\allowbreak{} battery.\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 0.\allowbreak{}0,\allowbreak{} 100.\allowbreak{}0),\allowbreak{} ifelse(\allowbreak{}powertrain.\allowbreak{}total\_\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw < -2.\allowbreak{}0,\allowbreak{} clamp(\allowbreak{}100.\allowbreak{}0 * \allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw /\allowbreak{} powertrain.\allowbreak{}total\_\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 0.\allowbreak{}0,\allowbreak{} 100.\allowbreak{}0),\allowbreak{} 0.\allowbreak{}0))}
+    \item \texttt{powertrain.heat\_loss\_kw} = \texttt{\small abs(\allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw - \allowbreak{}powertrain.\allowbreak{}total\_\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}kw)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{EV Performance Fundamentals} (line 159) and \emph{Tractive Force Graphs} (line 181: ``Any difference between the component efficiency and 100\% is heat'').
+  \item \textbf{Application to PER Data:} Compares measured accumulator DC power \texttt{battery.power\_kw} against measured 4-motor mechanical shaft power \texttt{powertrain.total\_mech\_power\_kw}, with zero guessed efficiency constants. Uses a $2\,\mathrm{kW}$ threshold to prevent $0/0$ blowup at idle.
+  \item \textbf{Assumptions \& Error Sources:} Sensitive to slight multi-rate timestamp skew between VCAN pack current and MCAN AMK telemetry during sharp torque steps; \texttt{heat\_loss\_kw} lumps inverter, motor, and any HV-bus auxiliary losses together.
+\end{signalcard}
+\section{Tier 5: Calibrated Physical Conversions, Integrals \& RMS Metrics}
+Exact first-principles electrical and mechanical physics conversions using verified hardware constants (gear ratio, wheel radius, AMK nominal torque) or exact time integrals/RMS of direct measurements.
+\begin{signalcard}{Rank \#74: Vehicle Ground Speed ($v_x$)}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.speed\_mps} \; [m/s]
+  \item \textbf{Equation:} \[v_x = \operatorname{coalesce}\!\big(\texttt{gps\_speed\_heading.gps\_speed},\; \texttt{vd.wheel\_speed\_avg\_mps}\big)\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small coalesce(\allowbreak{}gps\_\allowbreak{}speed\_\allowbreak{}heading.\allowbreak{}gps\_\allowbreak{}speed,\allowbreak{} vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}avg\_\allowbreak{}mps)}
+  \item \textbf{Source:} PER26 CAN telemetry (u-blox GPS ground speed on VCAN, with 4-wheel kinematic fallback).
+  \item \textbf{Application to PER Data:} Primary vehicle speed channel across all VD, Aero, Driver, and Brake analyses. On PER26 \texttt{2026-09-06}, GPS speed and 4-wheel average agree to within $\sim 0.01\,\mathrm{m/s}$ in straight-line rolling.
+  \item \textbf{Assumptions \& Error Sources:} GPS updates at lower rate ($\sim 10\,\mathrm{Hz}$) with brief latency; falls back to wheel speed if GPS fix is absent.
+\end{signalcard}
+\begin{signalcard}{Ranks \#75--\#79: 4-Corner \& Average Wheel Linear Surface Speed ($R_w \omega_i$)}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (5) \& Unit:} \texttt{vd.wheel\_speed\_fl\_mps}, \texttt{vd.wheel\_speed\_fr\_mps}, \texttt{vd.wheel\_speed\_rl\_mps}, \texttt{vd.wheel\_speed\_rr\_mps}, \texttt{vd.wheel\_speed\_avg\_mps} \; [m/s]
+  \item \textbf{Equation:} \[v_{w,i} = \frac{\mathrm{RPM}_{\mathrm{motor},i}}{\mathrm{GR}} \cdot \frac{2\pi}{60} \cdot R_w, \qquad \bar{v}_w = \frac{1}{4}\sum_{i=1}^{4} v_{w,i}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.wheel\_speed\_fl\_mps} = \texttt{\small (\allowbreak{}coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}left,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}left,\allowbreak{} INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) /\allowbreak{} param.\allowbreak{}gear\_\allowbreak{}ratio) * \allowbreak{}0.\allowbreak{}10471975512 * \allowbreak{}param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.wheel\_speed\_fr\_mps} = \texttt{\small (\allowbreak{}coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}right,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}right,\allowbreak{} INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) /\allowbreak{} param.\allowbreak{}gear\_\allowbreak{}ratio) * \allowbreak{}0.\allowbreak{}10471975512 * \allowbreak{}param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.wheel\_speed\_rl\_mps} = \texttt{\small (\allowbreak{}coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}left,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}left,\allowbreak{} INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) /\allowbreak{} param.\allowbreak{}gear\_\allowbreak{}ratio) * \allowbreak{}0.\allowbreak{}10471975512 * \allowbreak{}param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.wheel\_speed\_rr\_mps} = \texttt{\small (\allowbreak{}coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}right,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}right,\allowbreak{} INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) /\allowbreak{} param.\allowbreak{}gear\_\allowbreak{}ratio) * \allowbreak{}0.\allowbreak{}10471975512 * \allowbreak{}param.\allowbreak{}wheel\_\allowbreak{}radius\_\allowbreak{}m}
+    \item \texttt{vd.wheel\_speed\_avg\_mps} = \texttt{\small (\allowbreak{}vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fl\_\allowbreak{}mps +\allowbreak{} vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}fr\_\allowbreak{}mps +\allowbreak{} vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rl\_\allowbreak{}mps +\allowbreak{} vd.\allowbreak{}wheel\_\allowbreak{}speed\_\allowbreak{}rr\_\allowbreak{}mps) /\allowbreak{} 4.\allowbreak{}0}
+  \end{itemize}
+  \item \textbf{Source:} \texttt{modeling-and-simulation/\allowbreak{}models/dynamics/wheel.hpp} (\texttt{surfaceSpeed} = $\omega R$) and PER26 firmware \texttt{firmware/source/dashboard/driver\_interface/pages/race.c} (lines 151--157) + \texttt{torque\_controller.c} (lines 14--17: \texttt{GEAR\_RATIO = 12.51}, \texttt{WHEEL\_RADIUS\_IN = 8.0}).
+  \item \textbf{Application to PER Data:} Uses \texttt{coalesce(motor\_speeds.*, wheel\_speeds.*, INV*\_CRIT.AMK\_ActualSpeed)} with exact AMK-to-corner mapping (\texttt{INVA=FR}, \texttt{INVB=FL}, \texttt{INVC=RL}, \texttt{INVD=RR}) and $2\pi/60 = 0.10471975512$.
+  \item \textbf{Assumptions \& Error Sources:} Uses constant nominal loaded radius $R_w$ ($0.2032\,\mathrm{m}$ PER26, $0.200\,\mathrm{m}$ PER27), omitting $\sim 1\%$ tire vertical deflection and centrifugal growth.
+\end{signalcard}
+\begin{signalcard}{Ranks \#80--\#84: Per-Motor \& Total Mechanical Shaft Power ($\tau \cdot \omega$)}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (5) \& Unit:} \texttt{powertrain.mech\_power\_fr\_kw}, \texttt{powertrain.mech\_power\_fl\_kw}, \texttt{powertrain.mech\_power\_rl\_kw}, \texttt{powertrain.mech\_power\_rr\_kw}, \texttt{powertrain.total\_mech\_power\_kw} \; [kW]
+  \item \textbf{Equation:} \[P_{\mathrm{mech},i} = \frac{\tau_{\mathrm{motor},i} \cdot (\mathrm{RPM}_i \cdot \frac{2\pi}{60})}{1000} \quad [\mathrm{kW}], \qquad P_{\mathrm{mech,total}} = \sum_{i=1}^{4} P_{\mathrm{mech},i}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{powertrain.mech\_power\_fr\_kw} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}fr\_\allowbreak{}nm * \allowbreak{}(\allowbreak{}INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed * \allowbreak{}0.\allowbreak{}10471975512) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{powertrain.mech\_power\_fl\_kw} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}fl\_\allowbreak{}nm * \allowbreak{}(\allowbreak{}INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed * \allowbreak{}0.\allowbreak{}10471975512) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{powertrain.mech\_power\_rl\_kw} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}rl\_\allowbreak{}nm * \allowbreak{}(\allowbreak{}INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed * \allowbreak{}0.\allowbreak{}10471975512) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{powertrain.mech\_power\_rr\_kw} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}rr\_\allowbreak{}nm * \allowbreak{}(\allowbreak{}INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed * \allowbreak{}0.\allowbreak{}10471975512) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{powertrain.total\_mech\_power\_kw} = \texttt{\small powertrain.\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}fr\_\allowbreak{}kw +\allowbreak{} powertrain.\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}fl\_\allowbreak{}kw +\allowbreak{} powertrain.\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}rl\_\allowbreak{}kw +\allowbreak{} powertrain.\allowbreak{}mech\_\allowbreak{}power\_\allowbreak{}rr\_\allowbreak{}kw}
+  \end{itemize}
+  \item \textbf{Source:} Exact rotational mechanical power definition $P = \tau\omega$ and Mech Chief Plot List (\emph{DC power vs Torque * Angular Velocity}).
+  \item \textbf{Application to PER Data:} Multiplies each AMK inverter's reported actual torque (\texttt{powertrain.torque\_*\_nm}) by its actual shaft speed (\texttt{INV*\_CRIT.AMK\_ActualSpeed}).
+  \item \textbf{Assumptions \& Error Sources:} Relies on AMK's internal field-oriented control (FOC) torque estimate ($I_q$-based) reported on MCAN.
+\end{signalcard}
+\begin{signalcard}{Ranks \#85--\#90: Per-Motor, Total Actual \& Total Commanded Torque in Nm}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (6) \& Unit:} \texttt{powertrain.torque\_fr\_nm}, \texttt{powertrain.torque\_fl\_nm}, \texttt{powertrain.torque\_rl\_nm}, \texttt{powertrain.torque\_rr\_nm}, \texttt{powertrain.total\_actual\_torque\_nm}, \texttt{powertrain.total\_setpoint\_torque\_nm} \; [Nm]
+  \item \textbf{Equation:} \[\tau_i = \frac{\mathrm{AMK\_Torque}_{\%,i} \cdot \tau_{\mathrm{nom}}}{100}, \qquad \tau_{\mathrm{nom}} = 9.8\,\mathrm{Nm}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{powertrain.torque\_fr\_nm} = \texttt{\small INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque * \allowbreak{}param.\allowbreak{}amk\_\allowbreak{}nominal\_\allowbreak{}torque\_\allowbreak{}nm /\allowbreak{} 100.\allowbreak{}0}
+    \item \texttt{powertrain.torque\_fl\_nm} = \texttt{\small INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque * \allowbreak{}param.\allowbreak{}amk\_\allowbreak{}nominal\_\allowbreak{}torque\_\allowbreak{}nm /\allowbreak{} 100.\allowbreak{}0}
+    \item \texttt{powertrain.torque\_rl\_nm} = \texttt{\small INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque * \allowbreak{}param.\allowbreak{}amk\_\allowbreak{}nominal\_\allowbreak{}torque\_\allowbreak{}nm /\allowbreak{} 100.\allowbreak{}0}
+    \item \texttt{powertrain.torque\_rr\_nm} = \texttt{\small INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque * \allowbreak{}param.\allowbreak{}amk\_\allowbreak{}nominal\_\allowbreak{}torque\_\allowbreak{}nm /\allowbreak{} 100.\allowbreak{}0}
+    \item \texttt{powertrain.total\_actual\_torque\_nm} = \texttt{\small powertrain.\allowbreak{}torque\_\allowbreak{}fr\_\allowbreak{}nm +\allowbreak{} powertrain.\allowbreak{}torque\_\allowbreak{}fl\_\allowbreak{}nm +\allowbreak{} powertrain.\allowbreak{}torque\_\allowbreak{}rl\_\allowbreak{}nm +\allowbreak{} powertrain.\allowbreak{}torque\_\allowbreak{}rr\_\allowbreak{}nm}
+    \item \texttt{powertrain.total\_setpoint\_torque\_nm} = \texttt{\small powertrain.\allowbreak{}total\_\allowbreak{}torque\_\allowbreak{}request * \allowbreak{}param.\allowbreak{}amk\_\allowbreak{}nominal\_\allowbreak{}torque\_\allowbreak{}nm /\allowbreak{} 100.\allowbreak{}0}
+  \end{itemize}
+  \item \textbf{Source:} AMK DD5-14-10-POW datasheet ($M_N = 9.8\,\mathrm{Nm}$ at 100\%) and PER26 firmware \texttt{firmware/source/torque\_vector/control\_loop/control\_loop.c} (line 165: \texttt{NM\_TO\_PCT = (1.0f / 9.8f) * 100.0f}).
+  \item \textbf{Application to PER Data:} Converts AMK percentage torque feedback (\texttt{INV*\_CRIT.AMK\_ActualTorque}) and Main-module MCAN torque setpoints (\texttt{INV*\_SET.AMK\_TorqueSetpoint}) to physical $\mathrm{Nm}$.
+  \item \textbf{Assumptions \& Error Sources:} Exact unit conversion of AMK CAN scaling; accuracy is governed solely by AMK's internal torque estimation.
+\end{signalcard}
+\begin{signalcard}{Ranks \#91--\#93: Cumulative Net, Discharge \& Regenerated Battery Energy}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (3) \& Unit:} \texttt{battery.energy\_kwh}, \texttt{battery.energy\_discharge\_kwh}, \texttt{battery.energy\_regen\_kwh} \; [kWh]
+  \item \textbf{Equation:} \[E_{\mathrm{net}} = \frac{1}{3600}\int P_{\mathrm{DC}}\,dt, \quad E_{\mathrm{dis}} = \frac{1}{3600}\int \max(P_{\mathrm{DC}}, 0)\,dt, \quad E_{\mathrm{reg}} = \frac{1}{3600}\int \max(-P_{\mathrm{DC}}, 0)\,dt\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{battery.energy\_kwh} = \texttt{\small integral(\allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw) /\allowbreak{} 3600.\allowbreak{}0}
+    \item \texttt{battery.energy\_discharge\_kwh} = \texttt{\small integral(\allowbreak{}max(\allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 0.\allowbreak{}0)) /\allowbreak{} 3600.\allowbreak{}0}
+    \item \texttt{battery.energy\_regen\_kwh} = \texttt{\small integral(\allowbreak{}max(\allowbreak{}-battery.\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 0.\allowbreak{}0)) /\allowbreak{} 3600.\allowbreak{}0}
+  \end{itemize}
+  \item \textbf{Source:} Exact electrical energy definition ($1\,\mathrm{kWh} = 3600\,\mathrm{kJ}$) and DesignJudges \emph{EV Performance Fundamentals}.
+  \item \textbf{Application to PER Data:} Trapezoidal time integration of \texttt{battery.power\_kw} across the active time window (automatically pausing across multi-stint gaps).
+  \item \textbf{Assumptions \& Error Sources:} Exact integral of measured bus power; bounded only by pack voltage/current sensor calibration.
+\end{signalcard}
+\begin{signalcard}{Ranks \#94--\#95: 30-Second Rolling RMS Battery Power \& Current}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{battery.power\_rms\_30s\_kw}, \texttt{battery.current\_rms\_30s\_a} \; [A, kW]
+  \item \textbf{Equation:} \[X_{\mathrm{RMS},30\mathrm{s}}(t) = \sqrt{\frac{1}{30\,\mathrm{s}} \int_{t-30\mathrm{s}}^{t} X(\tau)^2\,d\tau}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{battery.power\_rms\_30s\_kw} = \texttt{\small rolling\_\allowbreak{}rms(\allowbreak{}battery.\allowbreak{}power\_\allowbreak{}kw,\allowbreak{} 30000)}
+    \item \texttt{battery.current\_rms\_30s\_a} = \texttt{\small rolling\_\allowbreak{}rms(\allowbreak{}battery.\allowbreak{}current\_\allowbreak{}a,\allowbreak{} 30000)}
+  \end{itemize}
+  \item \textbf{Source:} DesignJudges \emph{Tractive Force Graphs} (line 179: ``The continuous limit is best expressed as root-mean-square (RMS) power, to include regeneration'') and \emph{EV Performance Fundamentals}.
+  \item \textbf{Application to PER Data:} Evaluated via \texttt{daqcore}'s exact rolling-window \texttt{rolling\_rms(..., 30000)} operator on \texttt{battery.power\_kw} and \texttt{battery.current\_a} to track endurance thermal/continuous-rating load.
+  \item \textbf{Assumptions \& Error Sources:} Exact statistic over a 30\,s sliding window (exact measurement, no modeling).
+\end{signalcard}
+\begin{signalcard}{Ranks \#96--\#98: Battery DC Bus, Pack-Voltage \& FSAE Energy Meter Power}{tier5}{Tier 5 (Low)}
+  \item \textbf{Signal IDs (3) \& Unit:} \texttt{battery.power\_kw}, \texttt{battery.pack\_power\_kw}, \texttt{battery.emeter\_power\_kw} \; [kW]
+  \item \textbf{Equation:} \[P = \frac{V \cdot I}{1000} \quad [\mathrm{kW}]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{battery.power\_kw} = \texttt{\small (\allowbreak{}battery.\allowbreak{}voltage\_\allowbreak{}v * \allowbreak{}battery.\allowbreak{}current\_\allowbreak{}a) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{battery.pack\_power\_kw} = \texttt{\small (\allowbreak{}coalesce(\allowbreak{}pack\_\allowbreak{}stats.\allowbreak{}pack\_\allowbreak{}voltage,\allowbreak{} pack\_\allowbreak{}analog.\allowbreak{}pack\_\allowbreak{}voltage,\allowbreak{} bms\_\allowbreak{}voltages.\allowbreak{}pack\_\allowbreak{}voltage) * \allowbreak{}battery.\allowbreak{}current\_\allowbreak{}a) /\allowbreak{} 1000.\allowbreak{}0}
+    \item \texttt{battery.emeter\_power\_kw} = \texttt{\small (\allowbreak{}e\_\allowbreak{}meter\_\allowbreak{}measurement.\allowbreak{}voltage * \allowbreak{}e\_\allowbreak{}meter\_\allowbreak{}measurement.\allowbreak{}current) /\allowbreak{} 1000.\allowbreak{}0}
+  \end{itemize}
+  \item \textbf{Source:} Exact DC electrical power definition (Ohm/Joule) and FSAE EV 80\,kW rule verification.
+  \item \textbf{Application to PER Data:} \texttt{battery.power\_kw} uses the unified voltage/current coalesce channels; \texttt{battery.pack\_power\_kw} prefers \texttt{pack\_stats.pack\_voltage}; \texttt{battery.emeter\_power\_kw} uses official FSAE energy meter telemetry when present.
+  \item \textbf{Assumptions \& Error Sources:} Exact electrical product; accuracy depends solely on current shunt/Hall sensor and voltage sense calibration.
+\end{signalcard}
+\section{Tier 6: Direct Sensor Aggregations, Fallbacks \& Unit Scaling (Least Estimated)}
+Zero physical modeling: exact arithmetic norms, differences, sums, maxima, rule margins, unit-prefix scalings, and multi-generation CAN signal fallbacks on raw logged data.
+\begin{signalcard}{Rank \#99: Combined Horizontal Acceleration (Pythagorean G)}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.total\_accel\_g} \; [g]
+  \item \textbf{Equation:} \[a_{\mathrm{total}} = \sqrt{a_{x,\mathrm{raw}}^2 + a_{y,\mathrm{raw}}^2} \quad [g]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small hypot(\allowbreak{}IMU\_\allowbreak{}acceleration.\allowbreak{}X\_\allowbreak{}axis,\allowbreak{} IMU\_\allowbreak{}acceleration.\allowbreak{}Y\_\allowbreak{}axis)}
+  \item \textbf{Source:} DesignJudges \emph{Analyzing Driver Data} (line 130: combined Pythagorean G to identify brake-to-turn transitions and grip drop-offs).
+  \item \textbf{Application to PER Data:} Exact Euclidean norm \texttt{hypot(IMU\_acceleration.X\_axis, IMU\_acceleration.Y\_axis)} (sign-invariant, so unaffected by Izze polarity).
+  \item \textbf{Assumptions \& Error Sources:} Direct unfiltered sensor norm; contains raw IMU vibration noise.
+\end{signalcard}
+\begin{signalcard}{Ranks \#100--\#101: Raw Front \& Rear Shockpot Left-Minus-Right Differential}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{vd.front\_roll\_displacement\_mm}, \texttt{vd.rear\_roll\_displacement\_mm} \; [mm]
+  \item \textbf{Equation:} \[\Delta L_f = L_{\mathrm{FL}} - L_{\mathrm{FR}}, \qquad \Delta L_r = L_{\mathrm{RL}} - L_{\mathrm{RR}} \quad [\mathrm{mm}]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{vd.front\_roll\_displacement\_mm} = \texttt{\small front\_\allowbreak{}shockpots.\allowbreak{}left - \allowbreak{}front\_\allowbreak{}shockpots.\allowbreak{}right}
+    \item \texttt{vd.rear\_roll\_displacement\_mm} = \texttt{\small rear\_\allowbreak{}shockpots.\allowbreak{}left - \allowbreak{}rear\_\allowbreak{}shockpots.\allowbreak{}right}
+  \end{itemize}
+  \item \textbf{Source:} Direct raw suspension sensor difference (zero parameter dependencies) for quick sensor health and roll symmetry checks.
+  \item \textbf{Application to PER Data:} Direct subtraction of \texttt{front\_shockpots.left - front\_shockpots.right} and \texttt{rear\_shockpots.left - rear\_shockpots.right}.
+  \item \textbf{Assumptions \& Error Sources:} Includes any static left-right preload/installation offset; does not divide by motion ratio or track width.
+\end{signalcard}
+\begin{signalcard}{Rank \#102: Average 4-Motor Shaft Speed (RPM)}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal ID \& Unit:} \texttt{vd.wheel\_speed\_avg\_rpm} \; [rpm]
+  \item \textbf{Equation:} \[\overline{\mathrm{RPM}} = \frac{1}{4}\sum_{i \in \{\mathrm{FL,FR,RL,RR}\}} \mathrm{RPM}_i\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}left,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}left,\allowbreak{} INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) +\allowbreak{} coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}right,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}front\_\allowbreak{}right,\allowbreak{} INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) +\allowbreak{} coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}left,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}left,\allowbreak{} INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed) +\allowbreak{} coalesce(\allowbreak{}motor\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}right,\allowbreak{} wheel\_\allowbreak{}speeds.\allowbreak{}rear\_\allowbreak{}right,\allowbreak{} INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualSpeed)) /\allowbreak{} 4.\allowbreak{}0}
+  \item \textbf{Source:} Direct arithmetic mean of the 4 motor/wheel speed CAN signals.
+  \item \textbf{Application to PER Data:} Coalesces \texttt{motor\_speeds.*}, \texttt{wheel\_speeds.*}, and \texttt{INV*\_CRIT.AMK\_ActualSpeed} across all four corners.
+  \item \textbf{Assumptions \& Error Sources:} None (exact average of raw RPM sensors).
+\end{signalcard}
+\begin{signalcard}{Ranks \#103--\#104: Total 4-Motor Commanded \& Actual Torque (AMK \%)}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{powertrain.total\_torque\_request}, \texttt{powertrain.total\_actual\_torque} \; [\%]
+  \item \textbf{Equation:} \[T_{\mathrm{req,\%}} = \sum_{k \in \{A,B,C,D\}} \mathrm{INV}k\_\mathrm{SET}, \qquad T_{\mathrm{act,\%}} = \sum_{k \in \{A,B,C,D\}} \mathrm{INV}k\_\mathrm{CRIT}\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{powertrain.total\_torque\_request} = \texttt{\small INVA\_\allowbreak{}SET.\allowbreak{}AMK\_\allowbreak{}TorqueSetpoint +\allowbreak{} INVB\_\allowbreak{}SET.\allowbreak{}AMK\_\allowbreak{}TorqueSetpoint +\allowbreak{} INVC\_\allowbreak{}SET.\allowbreak{}AMK\_\allowbreak{}TorqueSetpoint +\allowbreak{} INVD\_\allowbreak{}SET.\allowbreak{}AMK\_\allowbreak{}TorqueSetpoint}
+    \item \texttt{powertrain.total\_actual\_torque} = \texttt{\small INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque +\allowbreak{} INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque +\allowbreak{} INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque +\allowbreak{} INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}ActualTorque}
+  \end{itemize}
+  \item \textbf{Source:} PER26 MCAN architecture: Main module sends authoritative \texttt{INVA\_SET..INVD\_SET.AMK\_TorqueSetpoint} (valid whether Torque Vectoring is active or bypassed); inverters report \texttt{INVA\_CRIT..INVD\_CRIT.AMK\_ActualTorque}.
+  \item \textbf{Application to PER Data:} Direct sum of the four AMK percentage channels for setpoint-vs-actual tracking checks.
+  \item \textbf{Assumptions \& Error Sources:} None (exact sum of raw CAN signals).
+\end{signalcard}
+\begin{signalcard}{Ranks \#105--\#106: Max AMK Motor \& Inverter $i^2 t$ Overload Counters}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal IDs (2) \& Unit:} \texttt{powertrain.max\_overload\_motor\_pct}, \texttt{powertrain.max\_overload\_inv\_pct} \; [\%]
+  \item \textbf{Equation:} \[O_{\max} = \max\big(O_{\mathrm{INVA}},\, O_{\mathrm{INVB}},\, O_{\mathrm{INVC}},\, O_{\mathrm{INVD}}\big) \quad [\%]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{powertrain.max\_overload\_motor\_pct} = \texttt{\small max(\allowbreak{}max(\allowbreak{}INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadMotor,\allowbreak{} INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadMotor),\allowbreak{} max(\allowbreak{}INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadMotor,\allowbreak{} INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadMotor))}
+    \item \texttt{powertrain.max\_overload\_inv\_pct} = \texttt{\small max(\allowbreak{}max(\allowbreak{}INVA\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadInverter,\allowbreak{} INVB\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadInverter),\allowbreak{} max(\allowbreak{}INVC\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadInverter,\allowbreak{} INVD\_\allowbreak{}CRIT.\allowbreak{}AMK\_\allowbreak{}DisplayOverloadInverter))}
+  \end{itemize}
+  \item \textbf{Source:} AMK inverter thermal protection telemetry and Mech Chief Plot List (\emph{AMK Overclock Counter vs Time}).
+  \item \textbf{Application to PER Data:} Tracks the worst-case (hottest/most stressed) corner across all 4 inverters on MCAN.
+  \item \textbf{Assumptions \& Error Sources:} None (exact max of raw CAN signals).
+\end{signalcard}
+\begin{signalcard}{Ranks \#107--\#110: Max IGBT, Motor, Inverter Cold-Plate \& Gearbox Oil Temperatures}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal IDs (4) \& Unit:} \texttt{thermals.max\_igbt\_temp\_c}, \texttt{thermals.max\_motor\_temp\_c}, \texttt{thermals.max\_inverter\_temp\_c}, \texttt{thermals.max\_oil\_temp\_c} \; [C]
+  \item \textbf{Equation:} \[T_{\max} = \max\big(T_1,\, T_2,\, T_3,\, T_4\big) \quad [^\circ\mathrm{C}]\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{thermals.max\_igbt\_temp\_c} = \texttt{\small max(\allowbreak{}max(\allowbreak{}INVA\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}IGBTTemp,\allowbreak{} INVB\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}IGBTTemp),\allowbreak{} max(\allowbreak{}INVC\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}IGBTTemp,\allowbreak{} INVD\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}IGBTTemp))}
+    \item \texttt{thermals.max\_motor\_temp\_c} = \texttt{\small max(\allowbreak{}max(\allowbreak{}INVA\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}MotorTemp,\allowbreak{} INVB\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}MotorTemp),\allowbreak{} max(\allowbreak{}INVC\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}MotorTemp,\allowbreak{} INVD\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}MotorTemp))}
+    \item \texttt{thermals.max\_inverter\_temp\_c} = \texttt{\small max(\allowbreak{}max(\allowbreak{}INVA\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}InverterTemp,\allowbreak{} INVB\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}InverterTemp),\allowbreak{} max(\allowbreak{}INVC\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}InverterTemp,\allowbreak{} INVD\_\allowbreak{}TEMPS.\allowbreak{}AMK\_\allowbreak{}InverterTemp))}
+    \item \texttt{thermals.max\_oil\_temp\_c} = \texttt{\small max(\allowbreak{}max(\allowbreak{}front\_\allowbreak{}oil\_\allowbreak{}temps.\allowbreak{}left,\allowbreak{} front\_\allowbreak{}oil\_\allowbreak{}temps.\allowbreak{}right),\allowbreak{} max(\allowbreak{}rear\_\allowbreak{}oil\_\allowbreak{}temps.\allowbreak{}left,\allowbreak{} rear\_\allowbreak{}oil\_\allowbreak{}temps.\allowbreak{}right))}
+  \end{itemize}
+  \item \textbf{Source:} PER26 MCAN \texttt{INV*\_TEMPS} and VCAN \texttt{front/rear\_oil\_temps} thermal monitoring + Mech Chief Plot List.
+  \item \textbf{Application to PER Data:} Computes the envelope maximum across all 4 corners for rapid thermal-limit monitoring.
+  \item \textbf{Assumptions \& Error Sources:} None (exact max of raw temperature sensors).
+\end{signalcard}
+\begin{signalcard}{Rank \#111: Battery Pack Margin Below $60^\circ\mathrm{C}$ FSAE Limit}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal ID \& Unit:} \texttt{thermals.pack\_temp\_margin\_c} \; [C]
+  \item \textbf{Equation:} \[\Delta T_{\mathrm{margin}} = 60.0 - T_{\mathrm{pack,max}} \quad [^\circ\mathrm{C}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small 60.\allowbreak{}0 - \allowbreak{}battery.\allowbreak{}pack\_\allowbreak{}temp\_\allowbreak{}c}
+  \item \textbf{Source:} FSAE EV Rules (EV.5.8.5: maximum allowable accumulator cell temperature $60^\circ\mathrm{C}$).
+  \item \textbf{Application to PER Data:} Direct subtraction from $60.0^\circ\mathrm{C}$ using \texttt{battery.pack\_temp\_c}.
+  \item \textbf{Assumptions \& Error Sources:} None (exact margin to rules limit).
+\end{signalcard}
+\begin{signalcard}{Rank \#112: Accumulator Cell Voltage Imbalance (Spread)}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal ID \& Unit:} \texttt{battery.cell\_v\_spread\_mv} \; [mV]
+  \item \textbf{Equation:} \[\Delta V_{\mathrm{cell}} = \big(V_{\mathrm{cell,max}} - V_{\mathrm{cell,min}}\big) \times 1000 \quad [\mathrm{mV}]\]
+  \item \textbf{Exact \texttt{daqcore} Expression:} \texttt{\small (\allowbreak{}bms\_\allowbreak{}voltages.\allowbreak{}max\_\allowbreak{}cell\_\allowbreak{}voltage - \allowbreak{}bms\_\allowbreak{}voltages.\allowbreak{}min\_\allowbreak{}cell\_\allowbreak{}voltage) * \allowbreak{}1000.\allowbreak{}0}
+  \item \textbf{Source:} Direct BMS cell balancing diagnostic from \texttt{bms\_voltages}.
+  \item \textbf{Application to PER Data:} Converts V difference between highest and lowest cell in the accumulator to millivolts.
+  \item \textbf{Assumptions \& Error Sources:} None (exact unit scaling of raw BMS difference).
+\end{signalcard}
+\begin{signalcard}{Ranks \#113--\#115: Unified Accumulator Voltage, Current \& Max Cell Temperature}{tier6}{Tier 6 (Exact)}
+  \item \textbf{Signal IDs (3) \& Unit:} \texttt{battery.voltage\_v}, \texttt{battery.current\_a}, \texttt{battery.pack\_temp\_c} \; [A, C, V]
+  \item \textbf{Equation:} \[X = \operatorname{coalesce}(\text{source}_1,\; \text{source}_2,\; \dots)\]
+  \item \textbf{Exact \texttt{daqcore} Expressions:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{battery.voltage\_v} = \texttt{\small coalesce(\allowbreak{}pack\_\allowbreak{}analog.\allowbreak{}pack\_\allowbreak{}voltage,\allowbreak{} pack\_\allowbreak{}stats.\allowbreak{}vbatt\_\allowbreak{}adc,\allowbreak{} pack\_\allowbreak{}stats.\allowbreak{}pack\_\allowbreak{}voltage,\allowbreak{} e\_\allowbreak{}meter\_\allowbreak{}measurement.\allowbreak{}voltage,\allowbreak{} bms\_\allowbreak{}voltages.\allowbreak{}pack\_\allowbreak{}voltage)}
+    \item \texttt{battery.current\_a} = \texttt{\small coalesce(\allowbreak{}pack\_\allowbreak{}analog.\allowbreak{}pack\_\allowbreak{}current,\allowbreak{} pack\_\allowbreak{}stats.\allowbreak{}pack\_\allowbreak{}current,\allowbreak{} e\_\allowbreak{}meter\_\allowbreak{}measurement.\allowbreak{}current)}
+    \item \texttt{battery.pack\_temp\_c} = \texttt{\small coalesce(\allowbreak{}bms\_\allowbreak{}temps.\allowbreak{}max\_\allowbreak{}cell\_\allowbreak{}temp,\allowbreak{} pack\_\allowbreak{}stats.\allowbreak{}max\_\allowbreak{}temp,\allowbreak{} e\_\allowbreak{}meter\_\allowbreak{}temperature.\allowbreak{}max\_\allowbreak{}cell\_\allowbreak{}temp)}
+  \end{itemize}
+  \item \textbf{Source:} Cross-generation PER CAN compatibility (\texttt{pack\_analog}, \texttt{pack\_stats}, \texttt{bms\_voltages}, \texttt{bms\_temps}, \texttt{e\_meter\_*}).
+  \item \textbf{Application to PER Data:} Selects the highest-priority non-stale raw CAN measurement available in the loaded log without transforming the value.
+  \item \textbf{Assumptions \& Error Sources:} Zero estimation; strictly raw sensor selection.
+\end{signalcard}
+
+\newpage
+\section{Vehicle Parameters Reference (\texttt{daq/config/vehicle\_params.json})}
+All scalar constants referenced via \texttt{param.<key>} are live-editable in the Settings sidebar (with instant recomputation) and separated into \texttt{PER26} and \texttt{PER27} profiles.
+
+\begin{small}
+\begin{longtable}{@{}l r r l p{4.8cm}@{}}
+\toprule
+\textbf{Parameter (\texttt{param.*})} & \textbf{PER26} & \textbf{PER27} & \textbf{Unit} & \textbf{Provenance / Source} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Parameter (\texttt{param.*})} & \textbf{PER26} & \textbf{PER27} & \textbf{Unit} & \textbf{Provenance / Source} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+
+\texttt{aero\_cda} & 1.2 & 1.5 & m\textasciicircum{}2 & PER26 baseline; PER27 \texttt{aero.hpp} (\texttt{AE27.CDA = 1.5}) \\
+\texttt{aero\_cla} & 3.5 & 4.5 & m\textasciicircum{}2 & PER26 baseline; PER27 \texttt{aero.hpp} (\texttt{AE27.CLA = 4.5}) \\
+\texttt{aero\_cop\_front\_frac} & 0.45 & 0.503 & ratio & PER26 baseline; PER27 \texttt{AE27} ($0.46 + 0.065/1.525 = 0.503$) \\
+\texttt{air\_density\_kg\_m3} & 1.225 & 1.225 & kg/m\textasciicircum{}3 & ISA sea-level standard, \texttt{aero.hpp} ($1.225\,\mathrm{kg/m^3}$) \\
+\texttt{amk\_nominal\_torque\_nm} & 9.8 & 9.8 & Nm & AMK DD5 datasheet \& \texttt{control\_loop.c} ($9.8\,\mathrm{Nm}$) \\
+\texttt{cg\_height\_m} & 0.28 & 0.271 & m & PER26 nominal; PER27 \texttt{vehicle.hpp} ($0.271\,\mathrm{m}$) \\
+\texttt{damper\_high\_speed\_thresh\_mms} & 25 & 25 & mm/s & Standard motorsport low/high-speed damper knee ($25\,\mathrm{mm/s}$) \\
+\texttt{gear\_ratio} & 12.51 & 13 & ratio & PER26 \texttt{torque\_controller.c} ($12.51$); PER27 \texttt{geared\_motor.hpp} ($13.0$) \\
+\texttt{imu\_accel\_sign} & -1 & 1 & sign & PER26 \texttt{imu.c} + \texttt{2026-09-06} telemetry; PER27 \texttt{imu.hpp} \\
+\texttt{lltd\_front\_frac} & 0.5 & 0.5 & ratio & \texttt{planar\_7dof.cpp} line 108 baseline (editable by VD) \\
+\texttt{mass\_kg} & 280 & 265 & kg & PER26 car+driver estimate; PER27 \texttt{vehicle.hpp} ($200+65\,\mathrm{kg}$) \\
+\texttt{mr\_front} & 1.05 & 1.04 & ratio & PER26 nominal ($1.05$); PER27 \texttt{kinematics\_table.npz} ($1.038$) \\
+\texttt{mr\_rear} & 1.05 & 1.02 & ratio & PER26 nominal ($1.05$); PER27 \texttt{kinematics\_table.npz} ($1.021$) \\
+\texttt{pack\_usable\_kwh} & 6.5 & 6.5 & kWh & Accumulator usable energy (DesignJudges \emph{EV Performance Fundamentals}) \\
+\texttt{shock\_zero\_fl\_mm} & 188 & 187.3 & mm & PER26 static median; PER27 \texttt{kinematics\_table.npz} ($187.3\,\mathrm{mm}$) \\
+\texttt{shock\_zero\_fr\_mm} & 186 & 187.3 & mm & PER26 static median; PER27 \texttt{kinematics\_table.npz} ($187.3\,\mathrm{mm}$) \\
+\texttt{shock\_zero\_rl\_mm} & 187.5 & 185.6 & mm & PER26 static median; PER27 \texttt{kinematics\_table.npz} ($185.6\,\mathrm{mm}$) \\
+\texttt{shock\_zero\_rr\_mm} & 187.5 & 185.6 & mm & PER26 nominal; PER27 \texttt{kinematics\_table.npz} ($185.6\,\mathrm{mm}$) \\
+\texttt{static\_front\_weight\_frac} & 0.48 & 0.46 & ratio & PER26 nominal; PER27 \texttt{vehicle.hpp} ($0.46$) \\
+\texttt{static\_rh\_front\_mm} & 35 & 35 & mm & Editable pre-session ruler setup measurement \\
+\texttt{static\_rh\_rear\_mm} & 35 & 35 & mm & Editable pre-session ruler setup measurement \\
+\texttt{steering\_ratio} & 7.7 & 7.7 & ratio & Cross-validated: \texttt{vcu\_init.c} ($7.77$) \& \texttt{2026-09-06} data ($7.68$) \\
+\texttt{track\_front\_m} & 1.298 & 1.25 & m & PER26 \texttt{vcu\_init.c} ($2\times 0.649$); PER27 \texttt{vehicle.hpp} \\
+\texttt{track\_rear\_m} & 1.242 & 1.25 & m & PER26 \texttt{vcu\_init.c} ($2\times 0.621$); PER27 \texttt{vehicle.hpp} \\
+\texttt{wheel\_radius\_m} & 0.2032 & 0.2 & m & PER26 \texttt{race.c} ($8\,\mathrm{in} = 0.2032\,\mathrm{m}$); PER27 \texttt{wheel.hpp} ($0.200\,\mathrm{m}$) \\
+\texttt{wheelbase\_m} & 1.53 & 1.525 & m & PER26 chassis spec; PER27 \texttt{vehicle.hpp} ($1.525\,\mathrm{m}$) \\
+\end{longtable}
+\end{small}
+
+\appendix
+\section{Retired Pure-Guesswork Signals \& Removed Parameters}
+To maintain engineering rigor, the following previously drafted signals and parameters were removed from \texttt{derived\_signals.json} and \texttt{vehicle\_params.json} (and added to \texttt{RETIRED\_BUILTIN\_SIGNAL\_IDS} in \texttt{daqcore}) because they relied on uncalibrated guesses or redundant approximations:
+
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Removed Parameters:} \texttt{drivetrain\_eff} ($0.95$ pure guess), \texttt{aero\_cop\_z\_m} ($0.55\,\mathrm{m}$ guess; \texttt{AE27} sets $\text{cop\_offset\_z} = 0$), \texttt{brake\_gain\_n\_per\_psi} ($4.5\,\mathrm{N/psi}$ guess; \texttt{models/powertrain/brakes.hpp} is unimplemented), \texttt{brake\_bias\_front\_frac} (unused), \texttt{crr} ($0.015$ guess), and \texttt{pack\_nom\_ah} (unused; energy tracked in $\mathrm{kWh}$ per DesignJudges).
+  \item \textbf{Retired Signals:}
+  \begin{itemize}\setlength{\itemsep}{1pt}
+    \item \texttt{brakes.hyd\_force\_total\_n}: depended on guessed \texttt{brake\_gain\_n\_per\_psi}.
+    \item \texttt{aero.est\_cda}: depended on guessed \texttt{drivetrain\_eff} and \texttt{crr}, and is noisy on short FSAE straights.
+    \item \texttt{aero.drag\_load\_transfer\_n}: depended on guessed \texttt{aero\_cop\_z\_m}; drag moment for $\text{CoP}_z = \text{CoM}_z$ is now included exactly inside \texttt{vd.long\_load\_transfer\_n}.
+    \item \texttt{vd.understeer\_gradient}: redundant small-angle approximation explicitly discouraged for FSAE by DesignJudges \emph{Reverse Engineering Tires}; replaced by exact-trig \texttt{vd.understeer\_deg}.
+    \item \texttt{driver.input\_intensity}: arbitrary weighted sum of throttle, brake, and steering angle (described in DesignJudges as ``a meaningless total number'').
+  \end{itemize}
+\end{itemize}
+
+\end{document}
+

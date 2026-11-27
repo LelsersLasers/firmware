@@ -16,16 +16,28 @@ pub const DEFAULT_WORKSPACE_PRESET_FILES: &[(&str, &str)] = &[
         include_str!("../default_presets/vd_handling_suspension.daqview.json"),
     ),
     (
+        "tires_load_transfer",
+        include_str!("../default_presets/tires_load_transfer.daqview.json"),
+    ),
+    (
+        "driver_lap_analysis",
+        include_str!("../default_presets/driver_lap_analysis.daqview.json"),
+    ),
+    (
+        "aero_ride_height",
+        include_str!("../default_presets/aero_ride_height.daqview.json"),
+    ),
+    (
+        "brakes_controls_tv",
+        include_str!("../default_presets/brakes_controls_tv.daqview.json"),
+    ),
+    (
         "powertrain_accumulator",
         include_str!("../default_presets/powertrain_accumulator.daqview.json"),
     ),
     (
         "thermals_cooling",
         include_str!("../default_presets/thermals_cooling.daqview.json"),
-    ),
-    (
-        "aero_ride_height",
-        include_str!("../default_presets/aero_ride_height.daqview.json"),
     ),
     (
         "sensors_controls",
@@ -98,6 +110,14 @@ fn default_true() -> bool {
     true
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_default_fit_mode(mode: &ui::xy_scatter::ScatterFitMode) -> bool {
+    *mode == ui::xy_scatter::ScatterFitMode::None
+}
+
 fn default_schema_version() -> u32 {
     DAQVIEW_SCHEMA_VERSION
 }
@@ -108,6 +128,10 @@ fn default_speed_signal() -> String {
 
 fn default_gps_max_dist() -> f64 {
     500.0
+}
+
+fn default_histogram_bins() -> usize {
+    30
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -204,6 +228,39 @@ pub enum PaneSpec {
         equal_aspect: bool,
         #[serde(default)]
         show_g_rings: bool,
+        #[serde(default, skip_serializing_if = "is_default_fit_mode")]
+        fit_mode: ui::xy_scatter::ScatterFitMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter_expr: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        color_by_run: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        show_unity_line: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power_limit_kw: Option<f64>,
+    },
+    Histogram {
+        #[serde(default)]
+        title: String,
+        #[serde(default = "default_true")]
+        custom_title: bool,
+        signal_id: String,
+        #[serde(default = "default_histogram_bins")]
+        bin_count: usize,
+        #[serde(default = "default_true")]
+        percent_mode: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        damper_split_mms: Option<f64>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        symmetric_zero: bool,
+    },
+    LapSummary {
+        #[serde(default)]
+        title: String,
+        #[serde(default = "default_true")]
+        custom_title: bool,
+        #[serde(default)]
+        filter_mode: ui::lap_summary::LapFilterMode,
     },
     #[serde(alias = "gps_map")]
     GpsPlot {
@@ -817,6 +874,25 @@ fn capture_widget_spec(widget: &widgets::Widget) -> PaneSpec {
             z_color_signal: scatter.z_color_signal.clone(),
             equal_aspect: scatter.equal_aspect,
             show_g_rings: scatter.show_g_rings,
+            fit_mode: scatter.fit_mode,
+            filter_expr: scatter.filter_expr.clone(),
+            color_by_run: scatter.color_by_run,
+            show_unity_line: scatter.show_unity_line,
+            power_limit_kw: scatter.power_limit_kw,
+        },
+        widgets::Widget::Histogram(hist) => PaneSpec::Histogram {
+            title: hist.title.clone(),
+            custom_title: hist.is_custom_title(),
+            signal_id: hist.signal_id.clone(),
+            bin_count: hist.bin_count,
+            percent_mode: hist.percent_mode,
+            damper_split_mms: hist.damper_split_mms,
+            symmetric_zero: hist.symmetric_zero,
+        },
+        widgets::Widget::LapSummary(lap) => PaneSpec::LapSummary {
+            title: lap.title.clone(),
+            custom_title: lap.is_custom_title(),
+            filter_mode: lap.filter_mode,
         },
         widgets::Widget::GpsPlot(gps) => {
             let color_signal = gps.overlay_signal().map(|(sig, _)| sig.clone());
@@ -1158,6 +1234,11 @@ fn instantiate_pane_spec_with_reuse(
             z_color_signal,
             equal_aspect,
             show_g_rings,
+            fit_mode,
+            filter_expr,
+            color_by_run,
+            show_unity_line,
+            power_limit_kw,
         } => {
             let id = widget_ids.next(widget_constructor::WidgetKind::XYScatter);
             let effective_title = if title.is_empty() {
@@ -1179,8 +1260,51 @@ fn instantiate_pane_spec_with_reuse(
                 *equal_aspect,
                 *show_g_rings,
             );
+            w.fit_mode = *fit_mode;
+            w.set_filter_expr(filter_expr.clone());
+            w.color_by_run = *color_by_run;
+            w.show_unity_line = *show_unity_line;
+            w.power_limit_kw = *power_limit_kw;
             w.set_custom_title(*custom_title && !title.is_empty());
             Some(widgets::Widget::XYScatter(w))
+        }
+        PaneSpec::Histogram {
+            title,
+            custom_title,
+            signal_id,
+            bin_count,
+            percent_mode,
+            damper_split_mms,
+            symmetric_zero,
+        } => {
+            let id = widget_ids.next(widget_constructor::WidgetKind::Histogram);
+            let effective_title = if title.is_empty() {
+                format!("Histogram #{id}")
+            } else {
+                title.clone()
+            };
+            let sig = daqcore::analysis::canonicalize_signal_ref(signal_id);
+            let mut w = ui::histogram::Histogram::new_configured(
+                id,
+                effective_title,
+                sig,
+                *bin_count,
+                *percent_mode,
+                *damper_split_mms,
+                *symmetric_zero,
+            );
+            w.set_custom_title(*custom_title && !title.is_empty());
+            Some(widgets::Widget::Histogram(w))
+        }
+        PaneSpec::LapSummary {
+            title,
+            custom_title,
+            filter_mode,
+        } => {
+            let id = widget_ids.next(widget_constructor::WidgetKind::LapSummary);
+            let mut w = ui::lap_summary::LapSummary::new_configured(id, title, *filter_mode);
+            w.set_custom_title(*custom_title && !title.is_empty());
+            Some(widgets::Widget::LapSummary(w))
         }
         PaneSpec::GpsPlot {
             title,

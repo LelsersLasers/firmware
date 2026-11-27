@@ -560,6 +560,174 @@ impl ViewerState {
                 let next = !self.router.timeline().collapse_idle_gaps();
                 self.router.timeline_mut().set_collapse_idle_gaps(next);
             }
+            action::AppAction::DetectLaps {
+                gate,
+                range_ms,
+                auto_compare_best_two,
+            } => {
+                let (start_ms, end_ms) = range_ms.unwrap_or_else(|| {
+                    (
+                        self.router.timeline().start_utc_ms(),
+                        self.router.timeline().end_utc_ms(),
+                    )
+                });
+                let range = start_ms..=end_ms.max(start_ms);
+                let lat = self.router.query_signal(
+                    "gps_coordinates.latitude",
+                    range.clone(),
+                    daqcore::router::Resolution::FullRes,
+                );
+                let lon = self.router.query_signal(
+                    "gps_coordinates.longitude",
+                    range,
+                    daqcore::router::Resolution::FullRes,
+                );
+                let staleness_ms = self
+                    .router
+                    .formula_engine()
+                    .max_staleness_ms()
+                    .max(1_000);
+                let gps_pts = ui::gps_plot::filter_and_align_gps_points(
+                    &lat,
+                    &lon,
+                    staleness_ms,
+                    Some(2_000.0),
+                );
+                let cfg = daqcore::analysis::LapDetectionConfig::default();
+                let resolved_gate = gate.or_else(|| {
+                    daqcore::analysis::infer_start_finish_gate(&gps_pts, cfg.auto_gate_half_width_m)
+                });
+                if let Some(active_gate) = resolved_gate {
+                    let laps = daqcore::analysis::detect_laps_from_gps(&gps_pts, active_gate, cfg);
+                    if !laps.is_empty() {
+                        let track_day_id = self
+                            .router
+                            .timeline()
+                            .active_track_day_id()
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                self.router
+                                    .partitions()
+                                    .iter()
+                                    .find(|p| p.start_utc_ms <= end_ms && p.end_utc_ms >= start_ms)
+                                    .map(|p| p.track_day_id.clone())
+                            })
+                            .unwrap_or_else(|| "session".to_owned());
+                        let now_ms = daqcore::time::Time::now().unix_millis();
+                        // Replace any stale auto-detected laps inside this exact window so re-detection stays clean
+                        if let Ok(existing) = self.router.all_annotations_cached() {
+                            for old in existing.iter() {
+                                if old.id.starts_with("auto_lap_")
+                                    && old.category.eq_ignore_ascii_case("lap")
+                                    && old.start_utc_ms >= start_ms.saturating_sub(2_000)
+                                    && old.end_utc_ms.unwrap_or(old.start_utc_ms)
+                                        <= end_ms.saturating_add(2_000)
+                                {
+                                    let mut tombstone = old.clone();
+                                    tombstone.deleted = true;
+                                    tombstone.updated_at_ms = now_ms;
+                                    let _ = self.router.upsert_annotation(&tombstone);
+                                }
+                            }
+                        }
+                        let mut created_anns = Vec::with_capacity(laps.len());
+                        for lap in &laps {
+                            let ann = lap.to_annotation(&track_day_id, now_ms);
+                            let _ = self.router.upsert_annotation(&ann);
+                            created_anns.push((ann, lap.duration_s, lap.distance_m));
+                        }
+                        if auto_compare_best_two && created_anns.len() >= 2 {
+                            // Pick the 2 fastest full-length laps (ignore abbreviated outliers < 70% median distance)
+                            let mut dists: Vec<f64> =
+                                created_anns.iter().map(|(_, _, d)| *d).collect();
+                            dists.sort_by(|a, b| a.total_cmp(b));
+                            let med_dist = dists[dists.len() / 2];
+                            let mut candidates: Vec<_> = created_anns
+                                .iter()
+                                .filter(|(_, _, d)| *d >= med_dist * 0.7)
+                                .collect();
+                            if candidates.len() < 2 {
+                                candidates = created_anns.iter().collect();
+                            }
+                            candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+                            self.router.timeline_mut().clear_selected_annotations();
+                            let mut primary_range: Option<(i64, i64)> = None;
+                            for (ann, _, _) in candidates.into_iter().take(2) {
+                                if primary_range.is_none()
+                                    && let Some(end_ms) = ann.end_utc_ms
+                                    && end_ms > ann.start_utc_ms
+                                {
+                                    primary_range = Some((ann.start_utc_ms, end_ms));
+                                }
+                                self.router.timeline_mut().toggle_comparison_annotation(
+                                    ann.id.clone(),
+                                    ann.start_utc_ms,
+                                    ann.end_utc_ms,
+                                );
+                            }
+                            if let Some((ref_start, ref_end)) = primary_range {
+                                let mid_ms = ref_start + (ref_end - ref_start) * 35 / 100;
+                                self.router
+                                    .timeline_mut()
+                                    .set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
+                            }
+                        }
+                    }
+                }
+            }
+            action::AppAction::FocusAnnotation {
+                annotation_id,
+                start_utc_ms,
+                end_utc_ms,
+                toggle_compare,
+            } => {
+                if toggle_compare {
+                    self.router.timeline_mut().toggle_comparison_annotation(
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms,
+                    );
+                    if let Some(first_id) = self
+                        .router
+                        .timeline()
+                        .selected_annotation_ids()
+                        .first()
+                        .cloned()
+                        && let Ok(all_anns) = self.router.all_annotations_cached()
+                        && let Some(primary) = all_anns.iter().find(|a| a.id == first_id)
+                        && let Some(p_end) = primary.end_utc_ms
+                        && p_end > primary.start_utc_ms
+                    {
+                        let p_start = primary.start_utc_ms;
+                        let tl = self.router.timeline_mut();
+                        let cur_sp = tl.setpoint_utc_ms();
+                        let offset = if cur_sp > p_start && cur_sp < p_end {
+                            cur_sp - p_start
+                        } else {
+                            (p_end - p_start) * 35 / 100
+                        };
+                        tl.snap_to_range_ms(p_start, p_end);
+                        tl.set_setpoint(daqcore::time::Time::from_unix_millis(p_start + offset));
+                    }
+                } else {
+                    self.router.timeline_mut().clear_selected_annotations();
+                    if let Some(end) = end_utc_ms
+                        && end > start_utc_ms
+                    {
+                        let mid_ms = start_utc_ms + (end - start_utc_ms) * 35 / 100;
+                        let tl = self.router.timeline_mut();
+                        tl.snap_to_range_ms(start_utc_ms, end);
+                        tl.set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
+                    } else {
+                        self.router
+                            .timeline_mut()
+                            .set_setpoint(daqcore::time::Time::from_unix_millis(start_utc_ms));
+                    }
+                }
+            }
+            action::AppAction::ClearComparisonSelection => {
+                self.router.timeline_mut().clear_selected_annotations();
+            }
             action::AppAction::Undo => {
                 if let Some(snapshot) = self.history.step_undo() {
                     history::apply_snapshot(

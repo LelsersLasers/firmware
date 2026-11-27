@@ -50,6 +50,18 @@ pub enum AppAction {
     },
     FitDay,
     ToggleFoldGaps,
+    DetectLaps {
+        gate: Option<daqcore::analysis::StartFinishGate>,
+        range_ms: Option<(i64, i64)>,
+        auto_compare_best_two: bool,
+    },
+    FocusAnnotation {
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+        toggle_compare: bool,
+    },
+    ClearComparisonSelection,
     Undo,
     Redo,
 }
@@ -69,23 +81,44 @@ impl AppAction {
                 },
             ),
             (
-                "Workspace: Powertrain — Accumulator, Torque & Motor Speeds",
+                "Workspace: Tires & Load Transfer — Fz/Fx, Wheel Speeds, Roll & Slip",
+                Self::LoadWorkspacePreset {
+                    preset_id: "tires_load_transfer".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Driver & Lap Analysis — Deltas, Distance Traces & Track Map",
+                Self::LoadWorkspacePreset {
+                    preset_id: "driver_lap_analysis".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Aerodynamics — Ride Height, Heave, Pitch & Coastdown",
+                Self::LoadWorkspacePreset {
+                    preset_id: "aero_ride_height".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Brakes, Slip & MCAN Torque Response",
+                Self::LoadWorkspacePreset {
+                    preset_id: "brakes_controls_tv".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Powertrain — Accumulator, Torque, Efficiency & Overload",
                 Self::LoadWorkspacePreset {
                     preset_id: "powertrain_accumulator".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Thermals — Inverters, Motors, IGBTs & Pack",
+                "Workspace: Thermals & Cooling — IGBTs, Motors, Oil, Pack & Pumps",
                 Self::LoadWorkspacePreset {
                     preset_id: "thermals_cooling".to_owned(),
-                    apply_time_context: true,
-                },
-            ),
-            (
-                "Workspace: Aerodynamics — Heave, Roll, Pitch & Ride Height",
-                Self::LoadWorkspacePreset {
-                    preset_id: "aero_ride_height".to_owned(),
                     apply_time_context: true,
                 },
             ),
@@ -97,10 +130,18 @@ impl AppAction {
                 },
             ),
             (
-                "Workspace: Trackside Live Debug — States, Faults & CAN Bus",
+                "Workspace: Trackside Live Debug — CAN Table, States, Health & Laps",
                 Self::LoadWorkspacePreset {
                     preset_id: "trackside_live_debug".to_owned(),
                     apply_time_context: true,
+                },
+            ),
+            (
+                "Detect GPS Laps in Current Window",
+                Self::DetectLaps {
+                    gate: None,
+                    range_ms: None,
+                    auto_compare_best_two: true,
                 },
             ),
             (
@@ -133,6 +174,22 @@ impl AppAction {
             (
                 "Spawn XY Scatter",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::XYScatter),
+            ),
+            (
+                "Spawn Histogram (Damper / Speed / Power)",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::Histogram),
+            ),
+            (
+                "Preset: Damper Velocity Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetDamperHistogram),
+            ),
+            (
+                "Preset: Speed Distribution Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetSpeedHistogram),
+            ),
+            (
+                "Spawn Lap & Stint Summary Table",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::LapSummary),
             ),
             (
                 "Spawn GPS Plot",

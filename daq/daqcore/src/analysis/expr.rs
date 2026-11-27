@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt,
 };
 
@@ -228,8 +228,18 @@ pub enum SeriesFn {
     Integral { reset_gap_ms: Option<i64> },
     /// Causal 1st-order RC / Butterworth low-pass filter with cutoff frequency `cutoff_hz`.
     Lowpass { cutoff_hz: f64 },
+    /// 1st-order RC high-pass filter (`x - lowpass(x, cutoff_hz)`).
+    Highpass { cutoff_hz: f64 },
+    /// Zero-phase forward-backward low-pass filter with `-3 dB` cutoff `cutoff_hz`.
+    FiltfiltLowpass { cutoff_hz: f64 },
     /// Causal sliding time-window mean over `[t - window_ms, t]`.
     RollingMean { window_ms: f64 },
+    /// Causal sliding time-window root-mean-square over `[t - window_ms, t]`.
+    RollingRms { window_ms: f64 },
+    /// Causal sliding time-window minimum over `[t - window_ms, t]`.
+    RollingMin { window_ms: f64 },
+    /// Causal sliding time-window maximum over `[t - window_ms, t]`.
+    RollingMax { window_ms: f64 },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -253,6 +263,13 @@ pub enum Expr {
         func: SeriesFn,
         arg: Box<Expr>,
     },
+    /// Trapezoidal integral of `signal` that resets accumulator to `0.0` whenever `reset_cond != 0`.
+    ResetIntegral {
+        signal: Box<Expr>,
+        reset_cond: Box<Expr>,
+    },
+    /// Variadic fallback: returns the first finite value across `args` at each sample.
+    Coalesce(Vec<Expr>),
 }
 
 impl Expr {
@@ -304,7 +321,11 @@ impl Expr {
                 left.collect_refs(out, seen);
                 right.collect_refs(out, seen);
             }
-            Self::ScalarCall { args, .. } => {
+            Self::ResetIntegral { signal, reset_cond } => {
+                signal.collect_refs(out, seen);
+                reset_cond.collect_refs(out, seen);
+            }
+            Self::ScalarCall { args, .. } | Self::Coalesce(args) => {
                 for arg in args {
                     arg.collect_refs(out, seen);
                 }
@@ -312,8 +333,34 @@ impl Expr {
         }
     }
 
+    /// Return `true` if every required signal branch in this AST is available according to
+    /// `is_available`. Unlike [`Self::referenced_signals`], `coalesce(a, b, ...)` only requires
+    /// **at least one** branch to be satisfiable, allowing cross-generation schemas (PER26/PER27)
+    /// to resolve cleanly when only one car's signal exists.
+    pub fn is_satisfiable<F>(&self, is_available: &F) -> bool
+    where
+        F: Fn(&str) -> bool,
+    {
+        match self {
+            Self::Literal(_) => true,
+            Self::Signal(name) => is_available(name),
+            Self::Unary { operand, .. } | Self::SeriesCall { arg: operand, .. } => {
+                operand.is_satisfiable(is_available)
+            }
+            Self::Binary { left, right, .. } => {
+                left.is_satisfiable(is_available) && right.is_satisfiable(is_available)
+            }
+            Self::ResetIntegral { signal, reset_cond } => {
+                signal.is_satisfiable(is_available) && reset_cond.is_satisfiable(is_available)
+            }
+            Self::ScalarCall { args, .. } => args.iter().all(|a| a.is_satisfiable(is_available)),
+            Self::Coalesce(args) => args.iter().any(|a| a.is_satisfiable(is_available)),
+        }
+    }
+
     /// Return `true` if this AST contains any stateful time-series calculus or window function
-    /// (`derivative`, `integral`, `lowpass`, `rolling_mean`).
+    /// (`derivative`, `integral`, `lowpass`, `highpass`, `filtfilt_lowpass`, `rolling_mean`,
+    /// `rolling_rms`, `rolling_min`, `rolling_max`, `reset_integral`).
     pub fn contains_series_fn(&self) -> bool {
         match self {
             Self::Literal(_) | Self::Signal(_) => false,
@@ -321,8 +368,10 @@ impl Expr {
             Self::Binary { left, right, .. } => {
                 left.contains_series_fn() || right.contains_series_fn()
             }
-            Self::ScalarCall { args, .. } => args.iter().any(Self::contains_series_fn),
-            Self::SeriesCall { .. } => true,
+            Self::ScalarCall { args, .. } | Self::Coalesce(args) => {
+                args.iter().any(Self::contains_series_fn)
+            }
+            Self::SeriesCall { .. } | Self::ResetIntegral { .. } => true,
         }
     }
 
@@ -382,6 +431,37 @@ impl Expr {
                     &input,
                     max_staleness_ms,
                 ))
+            }
+            Self::ResetIntegral { signal, reset_cond } => {
+                let sig_vals = signal.eval_aligned(timestamps_ms, columns, max_staleness_ms)?;
+                let rst_vals = reset_cond.eval_aligned(timestamps_ms, columns, max_staleness_ms)?;
+                Ok(eval_reset_integral(
+                    timestamps_ms,
+                    &sig_vals,
+                    &rst_vals,
+                    max_staleness_ms.max(1),
+                ))
+            }
+            Self::Coalesce(args) => {
+                let mut eval_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg.eval_aligned(timestamps_ms, columns, max_staleness_ms) {
+                        Ok(vals) => eval_args.push(vals),
+                        Err(AnalysisError::UnknownChannel(_)) => eval_args.push(vec![f64::NAN; n]),
+                        Err(e) => return Err(e),
+                    }
+                }
+                let mut out = vec![f64::NAN; n];
+                for i in 0..n {
+                    for col in &eval_args {
+                        let v = col[i];
+                        if v.is_finite() {
+                            out[i] = v;
+                            break;
+                        }
+                    }
+                }
+                Ok(out)
             }
         }
     }
@@ -498,6 +578,44 @@ impl Expr {
                     _ => max_staleness_ms.max(1),
                 };
                 Ok(series_step_bounds(timestamps_ms, &series_out, gap_ms))
+            }
+            Self::ResetIntegral { signal, reset_cond } => {
+                let sig_mean = signal.eval_aligned(timestamps_ms, mean_cols, max_staleness_ms)?;
+                let rst_mean =
+                    reset_cond.eval_aligned(timestamps_ms, mean_cols, max_staleness_ms)?;
+                let gap_ms = max_staleness_ms.max(1);
+                let series_out = eval_reset_integral(timestamps_ms, &sig_mean, &rst_mean, gap_ms);
+                Ok(series_step_bounds(timestamps_ms, &series_out, gap_ms))
+            }
+            Self::Coalesce(args) => {
+                let mut arg_bounds = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg.eval_bounds_aligned(
+                        timestamps_ms,
+                        mean_cols,
+                        min_cols,
+                        max_cols,
+                        max_staleness_ms,
+                    ) {
+                        Ok(bounds) => arg_bounds.push(bounds),
+                        Err(AnalysisError::UnknownChannel(_)) => {
+                            arg_bounds.push((vec![f64::NAN; n], vec![f64::NAN; n]));
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                let mut out_lo = vec![f64::NAN; n];
+                let mut out_hi = vec![f64::NAN; n];
+                for i in 0..n {
+                    for (lo, hi) in &arg_bounds {
+                        if lo[i].is_finite() && hi[i].is_finite() {
+                            out_lo[i] = lo[i];
+                            out_hi[i] = hi[i];
+                            break;
+                        }
+                    }
+                }
+                Ok((out_lo, out_hi))
             }
         }
     }
@@ -803,8 +921,23 @@ pub fn eval_series_fn(
         SeriesFn::Lowpass { cutoff_hz } => {
             eval_lowpass(timestamps_ms, values, cutoff_hz, staleness)
         }
+        SeriesFn::Highpass { cutoff_hz } => {
+            eval_highpass(timestamps_ms, values, cutoff_hz, staleness)
+        }
+        SeriesFn::FiltfiltLowpass { cutoff_hz } => {
+            eval_filtfilt_lowpass(timestamps_ms, values, cutoff_hz, staleness)
+        }
         SeriesFn::RollingMean { window_ms } => {
             eval_rolling_mean(timestamps_ms, values, window_ms.max(0.0), staleness)
+        }
+        SeriesFn::RollingRms { window_ms } => {
+            eval_rolling_rms(timestamps_ms, values, window_ms.max(0.0), staleness)
+        }
+        SeriesFn::RollingMin { window_ms } => {
+            eval_rolling_extrema(timestamps_ms, values, window_ms.max(0.0), staleness, false)
+        }
+        SeriesFn::RollingMax { window_ms } => {
+            eval_rolling_extrema(timestamps_ms, values, window_ms.max(0.0), staleness, true)
         }
     }
 }
@@ -999,6 +1132,179 @@ fn eval_rolling_mean(
             }
             let count = (i - left + 1) as f64;
             out[i] = sum / count;
+        }
+    }
+
+    out
+}
+
+fn eval_highpass(
+    timestamps_ms: &[i64],
+    values: &[f64],
+    cutoff_hz: f64,
+    max_staleness_ms: i64,
+) -> Vec<f64> {
+    let lp = eval_lowpass(timestamps_ms, values, cutoff_hz, max_staleness_ms);
+    values
+        .iter()
+        .zip(lp)
+        .map(|(&x, l)| if x.is_finite() && l.is_finite() { x - l } else { f64::NAN })
+        .collect()
+}
+
+fn eval_filtfilt_lowpass(
+    timestamps_ms: &[i64],
+    values: &[f64],
+    cutoff_hz: f64,
+    max_staleness_ms: i64,
+) -> Vec<f64> {
+    let n = timestamps_ms.len().min(values.len());
+    let mut out = vec![f64::NAN; n];
+    if !cutoff_hz.is_finite() || cutoff_hz <= 0.0 {
+        return out;
+    }
+    // Two cascaded 1st-order RC passes (forward + backward) yield zero phase shift and
+    // -3 dB gain at 0.6435942529 * fc_single, so scale single-pass fc accordingly.
+    const TWO_PASS_CORRECTION: f64 = 0.643_594_252_9;
+    let fc_pass = cutoff_hz / TWO_PASS_CORRECTION;
+    let rc = 1.0 / (std::f64::consts::TAU * fc_pass);
+
+    for (seg_start, seg_end) in contiguous_finite_segments(timestamps_ms, values, max_staleness_ms)
+    {
+        // Forward pass
+        let mut state = values[seg_start];
+        out[seg_start] = state;
+        for i in (seg_start + 1)..seg_end {
+            let dt_s = (timestamps_ms[i] - timestamps_ms[i - 1]).max(0) as f64 / 1000.0;
+            if dt_s > 0.0 {
+                let alpha = dt_s / (rc + dt_s);
+                state += alpha * (values[i] - state);
+            } else {
+                state = values[i];
+            }
+            out[i] = state;
+        }
+        // Backward pass in-place
+        if seg_end > seg_start + 1 {
+            let mut bstate = out[seg_end - 1];
+            for i in (seg_start..(seg_end - 1)).rev() {
+                let dt_s = (timestamps_ms[i + 1] - timestamps_ms[i]).max(0) as f64 / 1000.0;
+                if dt_s > 0.0 {
+                    let alpha = dt_s / (rc + dt_s);
+                    bstate += alpha * (out[i] - bstate);
+                } else {
+                    bstate = out[i];
+                }
+                out[i] = bstate;
+            }
+        }
+    }
+
+    out
+}
+
+fn eval_rolling_rms(
+    timestamps_ms: &[i64],
+    values: &[f64],
+    window_ms: f64,
+    max_staleness_ms: i64,
+) -> Vec<f64> {
+    let n = timestamps_ms.len().min(values.len());
+    let mut out = vec![f64::NAN; n];
+    let win_ms = window_ms.round() as i64;
+
+    for (seg_start, seg_end) in contiguous_finite_segments(timestamps_ms, values, max_staleness_ms)
+    {
+        let mut left = seg_start;
+        let mut sum_sq = 0.0;
+        for i in seg_start..seg_end {
+            sum_sq += values[i] * values[i];
+            let min_t = timestamps_ms[i].saturating_sub(win_ms);
+            while left < i && timestamps_ms[left] < min_t {
+                sum_sq -= values[left] * values[left];
+                left += 1;
+            }
+            let count = (i - left + 1) as f64;
+            out[i] = (sum_sq.max(0.0) / count).sqrt();
+        }
+    }
+
+    out
+}
+
+fn eval_rolling_extrema(
+    timestamps_ms: &[i64],
+    values: &[f64],
+    window_ms: f64,
+    max_staleness_ms: i64,
+    is_max: bool,
+) -> Vec<f64> {
+    let n = timestamps_ms.len().min(values.len());
+    let mut out = vec![f64::NAN; n];
+    let win_ms = window_ms.round() as i64;
+
+    for (seg_start, seg_end) in contiguous_finite_segments(timestamps_ms, values, max_staleness_ms)
+    {
+        let mut deque: VecDeque<usize> = VecDeque::new();
+        for i in seg_start..seg_end {
+            let v = values[i];
+            let min_t = timestamps_ms[i].saturating_sub(win_ms);
+            while let Some(&front) = deque.front() {
+                if timestamps_ms[front] < min_t {
+                    deque.pop_front();
+                } else {
+                    break;
+                }
+            }
+            while let Some(&back) = deque.back() {
+                let dominated = if is_max {
+                    values[back] <= v
+                } else {
+                    values[back] >= v
+                };
+                if dominated {
+                    deque.pop_back();
+                } else {
+                    break;
+                }
+            }
+            deque.push_back(i);
+            if let Some(&front) = deque.front() {
+                out[i] = values[front];
+            }
+        }
+    }
+
+    out
+}
+
+fn eval_reset_integral(
+    timestamps_ms: &[i64],
+    values: &[f64],
+    reset_cond: &[f64],
+    reset_gap_ms: i64,
+) -> Vec<f64> {
+    let n = timestamps_ms.len().min(values.len()).min(reset_cond.len());
+    let mut out = vec![f64::NAN; n];
+
+    for (seg_start, seg_end) in contiguous_finite_segments(timestamps_ms, values, reset_gap_ms) {
+        let mut acc = 0.0;
+        let mut was_reset = true;
+        for i in seg_start..seg_end {
+            let cond = reset_cond[i];
+            let should_reset = !cond.is_finite() || cond.abs() > 0.0;
+            if should_reset {
+                acc = 0.0;
+                was_reset = true;
+                out[i] = 0.0;
+                continue;
+            }
+            if !was_reset && i > seg_start {
+                let dt_s = (timestamps_ms[i] - timestamps_ms[i - 1]).max(0) as f64 / 1000.0;
+                acc += 0.5 * (values[i - 1] + values[i]) * dt_s;
+            }
+            was_reset = false;
+            out[i] = acc;
         }
     }
 
@@ -1600,8 +1906,20 @@ impl<'a> Parser<'a> {
             }
         }
 
-        // Check time-series window/calculus functions first
+        // Check time-series window/calculus functions and variadic helpers first
         match name {
+            "coalesce" => {
+                if args.len() < 2 {
+                    return Err(AnalysisError::Syntax {
+                        position: call_pos,
+                        message: format!(
+                            "coalesce() expects at least 2 arguments, got {}",
+                            args.len()
+                        ),
+                    });
+                }
+                return Ok(Expr::Coalesce(args));
+            }
             "derivative" => {
                 let window_ms = match args.len() {
                     1 => DEFAULT_DERIVATIVE_WINDOW_MS,
@@ -1667,12 +1985,12 @@ impl<'a> Parser<'a> {
                     arg: Box::new(first_arg),
                 });
             }
-            "lowpass" => {
+            "lowpass" | "highpass" | "filtfilt_lowpass" => {
                 if args.len() != 2 {
                     return Err(AnalysisError::Syntax {
                         position: call_pos,
                         message: format!(
-                            "lowpass() expects 2 arguments (signal, cutoff_hz), got {}",
+                            "{name}() expects 2 arguments (signal, cutoff_hz), got {}",
                             args.len()
                         ),
                     });
@@ -1681,7 +1999,7 @@ impl<'a> Parser<'a> {
                 if cutoff_hz <= 0.0 {
                     return Err(AnalysisError::Syntax {
                         position: call_pos,
-                        message: "lowpass() cutoff_hz must be > 0".to_owned(),
+                        message: format!("{name}() cutoff_hz must be > 0"),
                     });
                 }
                 let first_arg = args
@@ -1689,19 +2007,24 @@ impl<'a> Parser<'a> {
                     .next()
                     .ok_or_else(|| AnalysisError::Syntax {
                         position: call_pos,
-                        message: "lowpass() missing signal argument".to_owned(),
+                        message: format!("{name}() missing signal argument"),
                     })?;
+                let func = match name {
+                    "lowpass" => SeriesFn::Lowpass { cutoff_hz },
+                    "highpass" => SeriesFn::Highpass { cutoff_hz },
+                    _ => SeriesFn::FiltfiltLowpass { cutoff_hz },
+                };
                 return Ok(Expr::SeriesCall {
-                    func: SeriesFn::Lowpass { cutoff_hz },
+                    func,
                     arg: Box::new(first_arg),
                 });
             }
-            "rolling_mean" => {
+            "rolling_mean" | "rolling_rms" | "rolling_min" | "rolling_max" => {
                 if args.len() != 2 {
                     return Err(AnalysisError::Syntax {
                         position: call_pos,
                         message: format!(
-                            "rolling_mean() expects 2 arguments (signal, window_ms), got {}",
+                            "{name}() expects 2 arguments (signal, window_ms), got {}",
                             args.len()
                         ),
                     });
@@ -1710,7 +2033,7 @@ impl<'a> Parser<'a> {
                 if window_ms < 0.0 {
                     return Err(AnalysisError::Syntax {
                         position: call_pos,
-                        message: "rolling_mean() window_ms must be >= 0".to_owned(),
+                        message: format!("{name}() window_ms must be >= 0"),
                     });
                 }
                 let first_arg = args
@@ -1718,11 +2041,41 @@ impl<'a> Parser<'a> {
                     .next()
                     .ok_or_else(|| AnalysisError::Syntax {
                         position: call_pos,
-                        message: "rolling_mean() missing signal argument".to_owned(),
+                        message: format!("{name}() missing signal argument"),
                     })?;
+                let func = match name {
+                    "rolling_mean" => SeriesFn::RollingMean { window_ms },
+                    "rolling_rms" => SeriesFn::RollingRms { window_ms },
+                    "rolling_min" => SeriesFn::RollingMin { window_ms },
+                    _ => SeriesFn::RollingMax { window_ms },
+                };
                 return Ok(Expr::SeriesCall {
-                    func: SeriesFn::RollingMean { window_ms },
+                    func,
                     arg: Box::new(first_arg),
+                });
+            }
+            "reset_integral" => {
+                if args.len() != 2 {
+                    return Err(AnalysisError::Syntax {
+                        position: call_pos,
+                        message: format!(
+                            "reset_integral() expects 2 arguments (signal, reset_cond), got {}",
+                            args.len()
+                        ),
+                    });
+                }
+                let mut iter = args.into_iter();
+                let signal = iter.next().ok_or_else(|| AnalysisError::Syntax {
+                    position: call_pos,
+                    message: "reset_integral() missing signal argument".to_owned(),
+                })?;
+                let reset_cond = iter.next().ok_or_else(|| AnalysisError::Syntax {
+                    position: call_pos,
+                    message: "reset_integral() missing reset_cond argument".to_owned(),
+                })?;
+                return Ok(Expr::ResetIntegral {
+                    signal: Box::new(signal),
+                    reset_cond: Box::new(reset_cond),
                 });
             }
             _ => {}
@@ -1957,5 +2310,84 @@ mod tests {
             .expect("eval pow bounds");
         assert!((p_lo[0] - 0.0).abs() < 1e-9);
         assert!((p_hi[0] - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn evaluates_highpass_filtfilt_rolling_rms_extrema_and_reset_integral() {
+        // 100 Hz grid for 2 seconds
+        let ts: Vec<i64> = (0..=200).map(|i| i * 10).collect();
+        // 1 Hz sine wave + DC offset 5.0
+        let sig: Vec<f64> = ts
+            .iter()
+            .map(|&t| 5.0 + (std::f64::consts::TAU * 1.0 * (t as f64 / 1000.0)).sin())
+            .collect();
+        // Alternating +/- 10 square wave for RMS = 10.0
+        let sq: Vec<f64> = (0..=200)
+            .map(|i| if (i / 10) % 2 == 0 { 10.0 } else { -10.0 })
+            .collect();
+        // Constant rate = 2.0, reset during [500..=1000] ms
+        let rate = vec![2.0; ts.len()];
+        let reset: Vec<f64> = ts
+            .iter()
+            .map(|&t| if (500..=1000).contains(&t) { 1.0 } else { 0.0 })
+            .collect();
+
+        let mut cols = BTreeMap::new();
+        cols.insert("sig".to_owned(), sig.clone());
+        cols.insert("sq".to_owned(), sq);
+        cols.insert("rate".to_owned(), rate);
+        cols.insert("reset".to_owned(), reset);
+
+        // Zero-phase filtfilt_lowpass preserves peak timing of 1 Hz sine (peak at t = 1250 ms)
+        let ff = Expr::parse("filtfilt_lowpass(sig, 5.0)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        let (peak_idx, _) = ff[100..=150]
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        let peak_t = ts[100 + peak_idx];
+        assert!(
+            (peak_t - 1250).abs() <= 10,
+            "filtfilt peak should remain zero-phase near 1250ms, got {peak_t}ms"
+        );
+
+        // Highpass removes DC offset 5.0 over steady state
+        let hp = Expr::parse("highpass(sig, 0.2)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        assert!(hp.last().unwrap().abs() < 2.0);
+
+        // Rolling RMS of +/-10 square wave = 10.0
+        let rms = Expr::parse("rolling_rms(sq, 500)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        assert!((rms[100] - 10.0).abs() < 1e-6);
+
+        // Rolling min / max
+        let rmin = Expr::parse("rolling_min(sq, 500)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        let rmax = Expr::parse("rolling_max(sq, 500)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        assert_eq!(rmin[100], -10.0);
+        assert_eq!(rmax[100], 10.0);
+
+        // Reset integral: 0..490 ms -> ~0.98; 500..1000 ms -> 0.0; 1010..2000 ms -> ~1.98
+        let ri = Expr::parse("reset_integral(rate, reset)")
+            .unwrap()
+            .eval_aligned(&ts, &cols, 250)
+            .unwrap();
+        assert!((ri[49] - 0.98).abs() < 0.05, "before reset: {}", ri[49]);
+        assert_eq!(ri[50], 0.0);
+        assert_eq!(ri[100], 0.0);
+        assert!((ri[200] - 1.98).abs() < 0.05, "after reset: {}", ri[200]);
     }
 }
