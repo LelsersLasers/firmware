@@ -132,7 +132,7 @@ impl Widget {
             Widget::StateLane(w) => w.show(ui, context.view),
             Widget::XYScatter(w) => w.show(ui, context.view),
             Widget::BusLoad(w) => w.show(ui, context.bus_load, context.view),
-            Widget::GpsPlot(w) => w.show(ui, context.view),
+            Widget::GpsPlot(w) => w.show(ui, context.view, context.action_queue),
             Widget::Jitter(w) => w.show(ui, context.view),
             Widget::CloudStats(w) => w.show(ui, context.view, context.action_queue),
             Widget::Platform(w) => w.show(ui, context),

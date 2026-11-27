@@ -50,6 +50,9 @@ pub enum AppAction {
     },
     FitDay,
     ToggleFoldGaps,
+    DetectLaps {
+        gate: Option<daqcore::analysis::StartFinishGate>,
+    },
     Undo,
     Redo,
 }
@@ -102,6 +105,10 @@ impl AppAction {
                     preset_id: "trackside_live_debug".to_owned(),
                     apply_time_context: true,
                 },
+            ),
+            (
+                "Detect GPS Laps in Current Window",
+                Self::DetectLaps { gate: None },
             ),
             (
                 "Export Dataset (Parquet / CSV / MATLAB .mat)...",
