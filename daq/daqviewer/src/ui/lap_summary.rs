@@ -586,24 +586,24 @@ impl LapSummary {
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::exact(32.0)) // Cmp
-                    .column(Column::initial(145.0).at_least(96.0)); // Lap / Run
+                    .column(Column::exact(28.0)) // Cmp
+                    .column(Column::initial(120.0).at_least(88.0)); // Lap / Run
                 if show_stint_drilldown {
-                    table = table.column(Column::initial(74.0).at_least(64.0)); // Laps drill-down
+                    table = table.column(Column::initial(68.0).at_least(60.0)); // Laps drill-down
                 }
                 table = table
-                    .column(Column::initial(64.0).at_least(52.0)) // Time
-                    .column(Column::initial(62.0).at_least(52.0)) // Delta
-                    .column(Column::initial(62.0).at_least(52.0)) // Dist
-                    .column(Column::initial(90.0).at_least(76.0)) // Avg/Max m/s
-                    .column(Column::initial(64.0).at_least(54.0)) // Net Wh
-                    .column(Column::initial(56.0).at_least(48.0)) // Regen %
-                    .column(Column::initial(90.0).at_least(76.0)) // Avg/RMS kW
-                    .column(Column::initial(58.0).at_least(48.0)) // Pack %
-                    .column(Column::initial(110.0).at_least(90.0)) // Ay/Ax/Brk g
-                    .column(Column::initial(100.0).at_least(86.0)) // Cst/Brk/Ovl%
-                    .column(Column::initial(104.0).at_least(86.0)) // Pack/IGBT/Mot
-                    .column(Column::initial(46.0).at_least(40.0)); // Flts
+                    .column(Column::initial(54.0).at_least(46.0)) // Time
+                    .column(Column::initial(54.0).at_least(46.0)) // Delta
+                    .column(Column::initial(48.0).at_least(42.0)) // Dist
+                    .column(Column::initial(54.0).at_least(46.0)) // Net Wh
+                    .column(Column::initial(50.0).at_least(44.0)) // Pack %
+                    .column(Column::initial(80.0).at_least(68.0)) // Avg/Max m/s
+                    .column(Column::initial(54.0).at_least(46.0)) // Regen %
+                    .column(Column::initial(80.0).at_least(68.0)) // Avg/RMS kW
+                    .column(Column::initial(104.0).at_least(86.0)) // Ay/Ax/Brk g
+                    .column(Column::initial(94.0).at_least(80.0)) // Cst/Brk/Ovl%
+                    .column(Column::initial(98.0).at_least(82.0)) // Pack/IGBT/Mot
+                    .column(Column::initial(42.0).at_least(36.0)); // Flts
 
                 table
                     .header(20.0, |mut header| {
@@ -646,25 +646,25 @@ impl LapSummary {
                                     .on_hover_text("Open individual detected laps inside a stint");
                             });
                         }
-                        sort_hdr(&mut header, "Time (s)", SortColumn::Duration);
+                        sort_hdr(&mut header, "Time", SortColumn::Duration);
                         header.col(|ui| {
                             ui.label(egui::RichText::new("Δ Best").strong().small());
                         });
-                        sort_hdr(&mut header, "Dist (m)", SortColumn::Distance);
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Avg/Max m/s").strong().small());
-                        });
-                        sort_hdr(&mut header, "Net Wh", SortColumn::NetEnergy);
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Regen %").strong().small());
-                        });
-                        sort_hdr(&mut header, "Avg/RMS kW", SortColumn::RmsPower);
+                        sort_hdr(&mut header, "Dist", SortColumn::Distance);
+                        sort_hdr(&mut header, "Wh", SortColumn::NetEnergy);
                         header.col(|ui| {
                             ui.label(egui::RichText::new("Pack %").strong().small())
                                 .on_hover_text(format!(
                                     "Percent of usable accumulator ({pack_usable_kwh:.1} kWh) consumed by this lap/run"
                                 ));
                         });
+                        header.col(|ui| {
+                            ui.label(egui::RichText::new("Avg/Max m/s").strong().small());
+                        });
+                        header.col(|ui| {
+                            ui.label(egui::RichText::new("Regen %").strong().small());
+                        });
+                        sort_hdr(&mut header, "Avg/RMS kW", SortColumn::RmsPower);
                         sort_hdr(&mut header, "Ay/Ax/Brk g", SortColumn::MaxLatG);
                         sort_hdr(&mut header, "Cst/Brk/Ovl%", SortColumn::CoastingPct);
                         header.col(|ui| {
@@ -788,38 +788,14 @@ impl LapSummary {
                                 });
                                 tr.col(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("{:.0}", m.distance_m))
+                                        egui::RichText::new(format!("{:.0}m", m.distance_m))
                                             .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.1}/{:.1}",
-                                            m.avg_speed_mps, m.max_speed_mps
-                                        ))
-                                        .font(mono.clone()),
                                     );
                                 });
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!("{:.1}", m.net_energy_wh))
                                             .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!("{:.1}%", m.regen_recovery_pct))
-                                            .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.1}/{:.1}",
-                                            m.avg_power_kw, m.rms_power_kw
-                                        ))
-                                        .font(mono.clone()),
                                     );
                                 });
                                 tr.col(|ui| {
@@ -836,6 +812,30 @@ impl LapSummary {
                                             "{pct:.2}% of {pack_usable_kwh:.1} kWh usable pack (~{repeats:.1}x repeats on full pack)"
                                         ));
                                     }
+                                });
+                                tr.col(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.1}/{:.1}",
+                                            m.avg_speed_mps, m.max_speed_mps
+                                        ))
+                                        .font(mono.clone()),
+                                    );
+                                });
+                                tr.col(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("{:.1}%", m.regen_recovery_pct))
+                                            .font(mono.clone()),
+                                    );
+                                });
+                                tr.col(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:.1}/{:.1}",
+                                            m.avg_power_kw, m.rms_power_kw
+                                        ))
+                                        .font(mono.clone()),
+                                    );
                                 });
                                 tr.col(|ui| {
                                     ui.label(
@@ -943,7 +943,6 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
-                                tr.col(|_| {});
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format_mean_std(wh_s, 1))
@@ -951,6 +950,8 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
+                                tr.col(|_| {}); // Pack %
+                                tr.col(|_| {}); // Avg/Max m/s
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format_mean_std(reg_s, 1))
@@ -965,7 +966,6 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
-                                tr.col(|_| {});
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format_mean_std(lat_s, 2))

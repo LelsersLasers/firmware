@@ -2,157 +2,144 @@
   "id": "driver_lap_analysis",
   "schema_version": 1,
   "name": "Driver & Lap Analysis — Deltas, Distance Traces & Track Map",
-  "description": "MoTeC-style driver coaching and lap comparison workspace: sortable Lap & Stint KPI table with Mean +/- Std, distance-aligned Time & Energy Deltas, Speed/Pedals/Steering/Combined-G distance traces, GPS track map, and multi-run G-G & Speed overlays.",
+  "description": "MoTeC-style driver coaching and lap comparison workspace: full-height distance-aligned Time & Energy Deltas, Speed/Pedals, and Steering/G traces alongside a tall individual Lap Selector & KPI Summary table and tabbed GPS Track / G-G comparison views.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
-    "dir": "vertical",
-    "shares": [0.27, 0.73],
+    "dir": "horizontal",
+    "shares": [0.58, 0.42],
     "children": [
       {
-        "type": "pane",
-        "widget": "lap_summary",
-        "title": "Lap & Stint KPI Summary",
-        "filter_mode": "laps_only"
-      },
-      {
         "type": "linear",
-        "dir": "horizontal",
-        "shares": [0.62, 0.38],
+        "dir": "vertical",
+        "shares": [0.24, 0.38, 0.38],
         "children": [
           {
-            "type": "linear",
-            "dir": "vertical",
-            "shares": [0.28, 0.36, 0.36],
-            "children": [
-              {
-                "type": "pane",
-                "widget": "scope",
-                "title": "Lap Time & Energy Delta vs Distance",
-                "x_mode": "track_distance",
-                "speed_signal_id": "vd.speed_mps",
-                "plot": {
-                  "reference_lines": [
-                    {
-                      "value": 0.0,
-                      "label": "Reference Lap (0.0)",
-                      "color_rgb": [148, 163, 184],
-                      "unit": "s"
-                    }
-                  ]
-                },
-                "channels": [
-                  { "signal_id": "lap.time_delta_s" },
-                  { "signal_id": "lap.energy_delta_wh" }
-                ]
-              },
-              {
-                "type": "pane",
-                "widget": "scope",
-                "title": "Speed & Pedals vs Distance",
-                "x_mode": "track_distance",
-                "speed_signal_id": "vd.speed_mps",
-                "channels": [
-                  { "signal_id": "vd.speed_mps" },
-                  { "signal_id": "pedals.throttle" },
-                  { "signal_id": "pedals.brake" }
-                ]
-              },
-              {
-                "type": "pane",
-                "widget": "scope",
-                "title": "Steering, Combined G & Coast/Overlap vs Distance",
-                "x_mode": "track_distance",
-                "speed_signal_id": "vd.speed_mps",
-                "channels": [
-                  { "signal_id": "LWS_Standard.LWS_ANGLE" },
-                  { "signal_id": "vd.steering_rate_dps" },
-                  { "signal_id": "vd.total_accel_g" },
-                  { "signal_id": "driver.coasting_flag" },
-                  { "signal_id": "driver.pedal_overlap_flag" }
-                ]
-              }
+            "type": "pane",
+            "widget": "scope",
+            "title": "Lap Time & Energy Delta vs Distance",
+            "x_mode": "track_distance",
+            "speed_signal_id": "vd.speed_mps",
+            "plot": {
+              "reference_lines": [
+                {
+                  "value": 0.0,
+                  "label": "Reference Lap (0.0)",
+                  "color_rgb": [148, 163, 184],
+                  "unit": "s"
+                }
+              ]
+            },
+            "channels": [
+              { "signal_id": "lap.time_delta_s" },
+              { "signal_id": "lap.energy_delta_wh" }
             ]
           },
           {
-            "type": "linear",
-            "dir": "vertical",
-            "shares": [0.5, 0.5],
+            "type": "pane",
+            "widget": "scope",
+            "title": "Speed & Pedals vs Distance",
+            "x_mode": "track_distance",
+            "speed_signal_id": "vd.speed_mps",
+            "channels": [
+              { "signal_id": "vd.speed_mps" },
+              { "signal_id": "pedals.throttle" },
+              { "signal_id": "pedals.brake" }
+            ]
+          },
+          {
+            "type": "pane",
+            "widget": "scope",
+            "title": "Steering, Combined G & Coast/Overlap vs Distance",
+            "x_mode": "track_distance",
+            "speed_signal_id": "vd.speed_mps",
+            "channels": [
+              { "signal_id": "LWS_Standard.LWS_ANGLE" },
+              { "signal_id": "vd.steering_rate_dps" },
+              { "signal_id": "vd.total_accel_g" },
+              { "signal_id": "driver.coasting_flag" },
+              { "signal_id": "driver.pedal_overlap_flag" }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.56, 0.44],
+        "children": [
+          {
+            "type": "pane",
+            "widget": "lap_summary",
+            "title": "Lap & Stint KPI Summary",
+            "filter_mode": "laps_only"
+          },
+          {
+            "type": "tabs",
+            "active": 0,
             "children": [
               {
-                "type": "tabs",
-                "active": 0,
-                "children": [
-                  {
-                    "type": "pane",
-                    "widget": "gps_plot",
-                    "title": "GPS Track: Speed",
-                    "color_signal": "vd.speed_mps",
-                    "max_distance_meters": 500.0
-                  },
-                  {
-                    "type": "pane",
-                    "widget": "gps_plot",
-                    "title": "GPS Track: Ax",
-                    "color_signal": "IMU_acceleration.X_axis",
-                    "max_distance_meters": 500.0
-                  },
-                  {
-                    "type": "pane",
-                    "widget": "gps_plot",
-                    "title": "GPS Track: Ay",
-                    "color_signal": "IMU_acceleration.Y_axis",
-                    "max_distance_meters": 500.0
-                  }
-                ]
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Speed",
+                "color_signal": "vd.speed_mps",
+                "max_distance_meters": 500.0
               },
               {
-                "type": "tabs",
-                "active": 0,
-                "children": [
-                  {
-                    "type": "pane",
-                    "widget": "xy_scatter",
-                    "title": "G-G Diagram (Compare Runs)",
-                    "x_signal": "IMU_acceleration.Y_axis",
-                    "y_signal": "IMU_acceleration.X_axis",
-                    "z_color_signal": "vd.speed_mps",
-                    "equal_aspect": true,
-                    "show_g_rings": true,
-                    "color_by_run": true
-                  },
-                  {
-                    "type": "pane",
-                    "widget": "xy_scatter",
-                    "title": "Ay vs Speed",
-                    "x_signal": "vd.speed_mps",
-                    "y_signal": "IMU_acceleration.Y_axis",
-                    "z_color_signal": "IMU_acceleration.X_axis",
-                    "equal_aspect": false,
-                    "show_g_rings": false,
-                    "color_by_run": true
-                  },
-                  {
-                    "type": "pane",
-                    "widget": "xy_scatter",
-                    "title": "Ax vs Speed",
-                    "x_signal": "vd.speed_mps",
-                    "y_signal": "IMU_acceleration.X_axis",
-                    "z_color_signal": "IMU_acceleration.Y_axis",
-                    "equal_aspect": false,
-                    "show_g_rings": false,
-                    "color_by_run": true
-                  },
-                  {
-                    "type": "pane",
-                    "widget": "histogram",
-                    "title": "Speed Distribution Histogram",
-                    "signal_id": "vd.speed_mps",
-                    "bin_count": 24,
-                    "percent_mode": true,
-                    "symmetric_zero": false
-                  }
-                ]
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Ax",
+                "color_signal": "IMU_acceleration.X_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Ay",
+                "color_signal": "IMU_acceleration.Y_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "G-G Diagram (Compare)",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "IMU_acceleration.X_axis",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": true,
+                "show_g_rings": true,
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Ay vs Speed",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "IMU_acceleration.Y_axis",
+                "z_color_signal": "IMU_acceleration.X_axis",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Ax vs Speed",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "IMU_acceleration.X_axis",
+                "z_color_signal": "IMU_acceleration.Y_axis",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "histogram",
+                "title": "Speed Distribution",
+                "signal_id": "vd.speed_mps",
+                "bin_count": 24,
+                "percent_mode": true,
+                "symmetric_zero": false
               }
             ]
           }
