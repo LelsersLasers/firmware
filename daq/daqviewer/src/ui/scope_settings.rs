@@ -84,11 +84,33 @@ impl AxisConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ReferenceLineSpec {
+    pub value: f64,
+    pub label: String,
+    pub color_rgb: [u8; 3],
+    pub unit: String,
+}
+
+impl Default for ReferenceLineSpec {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            label: String::new(),
+            color_rgb: [239, 68, 68],
+            unit: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ScopeConfig {
     pub channels: BTreeMap<String, SignalStyle>,
     pub axes: BTreeMap<String, AxisConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_lines: Vec<ReferenceLineSpec>,
 }
 pub(super) fn axis_quantity(signal: &str) -> Option<&'static str> {
     let field = signal.rsplit('.').next()?;
