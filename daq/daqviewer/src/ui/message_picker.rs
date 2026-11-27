@@ -78,13 +78,7 @@ pub fn show_signal_picker(
                 || view
                     .router
                     .formula_engine()
-                    .execution_plan_for_expr(&compiled.ast)
-                    .is_ok_and(|(_, leaves)| {
-                        leaves.is_empty()
-                            || leaves
-                                .iter()
-                                .all(|leaf| active_id_set.contains(leaf.as_str()))
-                    });
+                    .is_expr_satisfiable(&compiled.ast, &|leaf| active_id_set.contains(leaf));
             if !deps_active {
                 continue;
             }
