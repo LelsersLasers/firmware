@@ -8,6 +8,7 @@ pub enum WidgetKind {
     Scope,
     StateLane,
     XYScatter,
+    Histogram,
     LogParser,
     SendUi,
     BusLoad,
@@ -48,6 +49,9 @@ pub enum WidgetConstructor {
         label: String,
     },
     XYScatter,
+    Histogram,
+    PresetDamperHistogram,
+    PresetSpeedHistogram,
     PresetGgDiagram,
     PresetHandlingUndersteer,
     PresetBatteryOverview,
@@ -76,6 +80,9 @@ impl WidgetConstructor {
             WidgetConstructor::XYScatter
             | WidgetConstructor::PresetGgDiagram
             | WidgetConstructor::PresetHandlingUndersteer => WidgetKind::XYScatter,
+            WidgetConstructor::Histogram
+            | WidgetConstructor::PresetDamperHistogram
+            | WidgetConstructor::PresetSpeedHistogram => WidgetKind::Histogram,
             WidgetConstructor::LogParser => WidgetKind::LogParser,
             WidgetConstructor::SendUi => WidgetKind::SendUi,
             WidgetConstructor::BusLoad => WidgetKind::BusLoad,
@@ -156,6 +163,16 @@ impl WidgetConstructor {
                 vec![widgets::Widget::XYScatter(ui::xy_scatter::XYScatter::new(
                     id,
                 ))]
+            }
+            WidgetConstructor::Histogram | WidgetConstructor::PresetDamperHistogram => {
+                vec![widgets::Widget::Histogram(ui::histogram::Histogram::new(
+                    id,
+                ))]
+            }
+            WidgetConstructor::PresetSpeedHistogram => {
+                vec![widgets::Widget::Histogram(
+                    ui::histogram::Histogram::preset_speed(id),
+                )]
             }
             WidgetConstructor::PresetGgDiagram => {
                 vec![widgets::Widget::XYScatter(

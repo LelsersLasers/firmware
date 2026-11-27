@@ -142,6 +142,18 @@ impl AppAction {
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::XYScatter),
             ),
             (
+                "Spawn Histogram (Damper / Speed / Power)",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::Histogram),
+            ),
+            (
+                "Preset: Damper Velocity Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetDamperHistogram),
+            ),
+            (
+                "Preset: Speed Distribution Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetSpeedHistogram),
+            ),
+            (
                 "Spawn GPS Plot",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::GpsPlot),
             ),

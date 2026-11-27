@@ -666,6 +666,10 @@ fn show_widgets_tab(
                 widget_constructor::WidgetConstructor::XYScatter,
             ),
             (
+                "Histogram (Damper / Dist)",
+                widget_constructor::WidgetConstructor::Histogram,
+            ),
+            (
                 "State & Fault Lanes",
                 widget_constructor::WidgetConstructor::StateLane,
             ),

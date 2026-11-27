@@ -3,6 +3,7 @@ pub mod cloud_stats;
 pub mod command_palette;
 pub mod export_modal;
 pub mod gps_plot;
+pub mod histogram;
 pub mod jitter;
 pub mod message_picker;
 pub mod scope;
