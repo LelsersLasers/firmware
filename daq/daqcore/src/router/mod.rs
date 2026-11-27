@@ -736,6 +736,33 @@ impl VirtualTimelineRouter {
         &mut self.formula_engine
     }
 
+    pub fn set_vehicle_param(&mut self, key_or_ref: &str, value: f64) -> bool {
+        if self.formula_engine.set_vehicle_param(key_or_ref, value) {
+            self.router_revision = self.router_revision.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_active_vehicle_profile(&mut self, profile_id: &str) -> bool {
+        if self.formula_engine.set_active_vehicle_profile(profile_id) {
+            self.router_revision = self.router_revision.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn reset_active_vehicle_profile(&mut self) -> bool {
+        if self.formula_engine.reset_active_vehicle_profile() {
+            self.router_revision = self.router_revision.wrapping_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Evaluate an arbitrary [`Expr`] across `range` (`[start_utc_ms..=end_utc_ms]`) at `resolution`
     /// without blocking the calling thread.
     pub fn evaluate_expression(
