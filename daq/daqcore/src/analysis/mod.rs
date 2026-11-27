@@ -1,6 +1,7 @@
 pub mod align;
 pub mod distance;
 pub mod expr;
+pub mod laps;
 pub mod params;
 
 pub use align::{
@@ -16,6 +17,11 @@ pub use expr::{
     AnalysisError, BinaryOp, CompiledDerivedSignal, DEFAULT_DERIVATIVE_WINDOW_MS,
     DEFAULT_MAX_STALENESS_MS, DerivedSignalDef, DerivedSignalsConfigFile, Expr, ScalarFn, SeriesFn,
     UnaryOp, canonicalize_signal_ref, compile_and_sort_derived_signals, eval_series_fn,
+};
+pub use laps::{
+    DetectedLap, LapDeltaSeries, LapDetectionConfig, MeanStd, RunMetricInputs, RunMetrics,
+    StartFinishGate, compute_lap_delta, compute_run_metrics, detect_laps_from_gps,
+    infer_start_finish_gate,
 };
 pub use params::{
     BUILTIN_VEHICLE_PARAMS_JSON, PARAM_PREFIX, VehicleParamEntry, VehicleParams, VehicleProfile,
