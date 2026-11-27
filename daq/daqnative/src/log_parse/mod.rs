@@ -1,5 +1,6 @@
 use std::path;
 
+pub mod csv_import;
 pub mod parse;
 pub mod per26;
 
