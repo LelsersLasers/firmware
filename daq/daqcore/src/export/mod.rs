@@ -1032,6 +1032,12 @@ mod tests {
             .expect("powertrain_thermals preset should exist");
         assert_eq!(pt.default_sampling, SamplingMode::UniformGridHz(50.0));
 
+        let brakes = registry
+            .get("brakes_driver")
+            .expect("brakes_driver preset should exist");
+        assert_eq!(brakes.default_sampling, SamplingMode::UniformGridHz(100.0));
+        assert!(brakes.signals.iter().any(|s| s == "brakes.*"));
+
         let raw_all = registry
             .get("raw_all")
             .expect("raw_all preset should exist");
