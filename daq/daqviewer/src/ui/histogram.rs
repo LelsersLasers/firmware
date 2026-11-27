@@ -247,9 +247,7 @@ impl Histogram {
         if self.cached_data.as_ref().is_none_or(|c| c.key != cache_key) {
             let unit = view.resolve_signal_unit(&self.signal_id);
             let mut comparison_runs = Vec::new();
-            let primary;
-
-            if comparison_annotations.len() >= 2 {
+            let primary = if comparison_annotations.len() >= 2 {
                 let mut raw_runs: Vec<(String, Color32, Vec<f64>)> = Vec::new();
                 let mut global_min = f64::INFINITY;
                 let mut global_max = f64::NEG_INFINITY;
@@ -290,18 +288,18 @@ impl Histogram {
                         comparison_runs.push((name, color, comp));
                     }
                 }
-                primary = comparison_runs.first().map(|(_, _, c)| c.clone());
+                comparison_runs.first().map(|(_, _, c)| c.clone())
             } else {
                 let series = view.query_signal(&self.signal_id, resolution);
                 let vals = extract_finite_values(&series);
-                primary = compute_histogram(
+                compute_histogram(
                     &vals,
                     self.bin_count,
                     self.symmetric_zero,
                     self.damper_split_mms,
                     None,
-                );
-            }
+                )
+            };
 
             self.cached_data = Some(CachedHistogramData {
                 key: cache_key,
