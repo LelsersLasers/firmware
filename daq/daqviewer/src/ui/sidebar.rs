@@ -95,7 +95,12 @@ pub fn show(
                     .stroke(stroke)
                     .min_size(eframe::egui::vec2(26.0, 26.0));
 
-                    if ui.add(btn).on_hover_text(tab.tooltip()).clicked() {
+                    if ui
+                        .add(btn)
+                        .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
+                        .on_hover_text(tab.tooltip())
+                        .clicked()
+                    {
                         if app.is_sidebar_open && app.sidebar_tab == tab {
                             app.is_sidebar_open = false;
                         } else {
@@ -151,6 +156,7 @@ pub fn show(
 
                     if ui
                         .add(share_btn)
+                        .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
                         .on_hover_text(
                             "Share workspace view (.daqview.json, Share URL, or daqview1:... link)",
                         )
@@ -168,6 +174,7 @@ pub fn show(
 
                     if ui
                         .add(export_btn)
+                        .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
                         .on_hover_text("Export dataset (Parquet / CSV / MATLAB .mat)")
                         .clicked()
                     {
