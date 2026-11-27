@@ -13,7 +13,7 @@
         "type": "pane",
         "widget": "lap_summary",
         "title": "Lap & Stint KPI Summary",
-        "filter_mode": "all_runs"
+        "filter_mode": "laps_only"
       },
       {
         "type": "linear",
@@ -55,8 +55,7 @@
                 "channels": [
                   { "signal_id": "vd.speed_mps" },
                   { "signal_id": "pedals.throttle" },
-                  { "signal_id": "pedals.brake" },
-                  { "signal_id": "pedals.regen" }
+                  { "signal_id": "pedals.brake" }
                 ]
               },
               {

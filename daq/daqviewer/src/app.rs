@@ -560,9 +560,17 @@ impl ViewerState {
                 let next = !self.router.timeline().collapse_idle_gaps();
                 self.router.timeline_mut().set_collapse_idle_gaps(next);
             }
-            action::AppAction::DetectLaps { gate } => {
-                let start_ms = self.router.timeline().start_utc_ms();
-                let end_ms = self.router.timeline().end_utc_ms();
+            action::AppAction::DetectLaps {
+                gate,
+                range_ms,
+                auto_compare_best_two,
+            } => {
+                let (start_ms, end_ms) = range_ms.unwrap_or_else(|| {
+                    (
+                        self.router.timeline().start_utc_ms(),
+                        self.router.timeline().end_utc_ms(),
+                    )
+                });
                 let range = start_ms..=end_ms.max(start_ms);
                 let lat = self.router.query_signal(
                     "gps_coordinates.latitude",
@@ -606,9 +614,50 @@ impl ViewerState {
                             })
                             .unwrap_or_else(|| "session".to_owned());
                         let now_ms = daqcore::time::Time::now().unix_millis();
+                        // Replace any stale auto-detected laps inside this exact window so re-detection stays clean
+                        if let Ok(existing) = self.router.all_annotations_cached() {
+                            for old in existing.iter() {
+                                if old.id.starts_with("auto_lap_")
+                                    && old.category.eq_ignore_ascii_case("lap")
+                                    && old.start_utc_ms >= start_ms.saturating_sub(2_000)
+                                    && old.end_utc_ms.unwrap_or(old.start_utc_ms)
+                                        <= end_ms.saturating_add(2_000)
+                                {
+                                    let mut tombstone = old.clone();
+                                    tombstone.deleted = true;
+                                    tombstone.updated_at_ms = now_ms;
+                                    let _ = self.router.upsert_annotation(&tombstone);
+                                }
+                            }
+                        }
+                        let mut created_anns = Vec::with_capacity(laps.len());
                         for lap in &laps {
                             let ann = lap.to_annotation(&track_day_id, now_ms);
                             let _ = self.router.upsert_annotation(&ann);
+                            created_anns.push((ann, lap.duration_s, lap.distance_m));
+                        }
+                        if auto_compare_best_two && created_anns.len() >= 2 {
+                            // Pick the 2 fastest full-length laps (ignore abbreviated outliers < 70% median distance)
+                            let mut dists: Vec<f64> =
+                                created_anns.iter().map(|(_, _, d)| *d).collect();
+                            dists.sort_by(|a, b| a.total_cmp(b));
+                            let med_dist = dists[dists.len() / 2];
+                            let mut candidates: Vec<_> = created_anns
+                                .iter()
+                                .filter(|(_, _, d)| *d >= med_dist * 0.7)
+                                .collect();
+                            if candidates.len() < 2 {
+                                candidates = created_anns.iter().collect();
+                            }
+                            candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
+                            self.router.timeline_mut().clear_selected_annotations();
+                            for (ann, _, _) in candidates.into_iter().take(2) {
+                                self.router.timeline_mut().toggle_comparison_annotation(
+                                    ann.id.clone(),
+                                    ann.start_utc_ms,
+                                    ann.end_utc_ms,
+                                );
+                            }
                         }
                     }
                 }

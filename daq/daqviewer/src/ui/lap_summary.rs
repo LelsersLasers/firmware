@@ -1,21 +1,22 @@
 use crate::{action, workspace_view};
 use eframe::egui::{self, Color32};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LapFilterMode {
     #[default]
-    AllRuns,
     LapsOnly,
     StintsOnly,
+    AllRuns,
 }
 
 impl LapFilterMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::AllRuns => "All Runs",
             Self::LapsOnly => "Laps",
             Self::StintsOnly => "Stints",
+            Self::AllRuns => "All",
         }
     }
 }
@@ -41,10 +42,20 @@ pub struct LapSummaryRow {
     pub metrics: daqcore::analysis::RunMetrics,
 }
 
+#[derive(Debug, Clone)]
+struct StintSummary {
+    id: String,
+    name: String,
+    start_utc_ms: i64,
+    end_utc_ms: i64,
+    lap_count: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LapSummaryCacheKey {
     data_revision: u64,
     filter_mode: LapFilterMode,
+    scoped_stint_id: Option<String>,
     pack_usable_wh_key: i64,
     viewport_start_ms: i64,
     viewport_end_ms: i64,
@@ -61,6 +72,13 @@ pub struct LapSummary {
     instance_num: usize,
     custom_title: bool,
     pub filter_mode: LapFilterMode,
+    /// Explicitly chosen stint for `LapsOnly` mode. `None` = auto-follow stint overlapping viewport.
+    /// `Some("")` = explicitly show all laps across the whole track day.
+    selected_stint_id: Option<String>,
+    /// Tracks `(stint_id -> gps_sample_count)` for which auto lap detection has already been queued,
+    /// preventing repeated firing on non-loop stints (e.g. straight-line accel runs).
+    auto_detect_attempted: BTreeMap<String, usize>,
+    last_viewport_range: Option<(i64, i64)>,
     sort_col: SortColumn,
     sort_asc: bool,
     cached: Option<CachedLapSummary>,
@@ -72,7 +90,10 @@ impl LapSummary {
             title: format!("Lap & Stint Summary #{instance_num}"),
             instance_num,
             custom_title: false,
-            filter_mode: LapFilterMode::AllRuns,
+            filter_mode: LapFilterMode::LapsOnly,
+            selected_stint_id: None,
+            auto_detect_attempted: BTreeMap::new(),
+            last_viewport_range: None,
             sort_col: SortColumn::Chronological,
             sort_asc: true,
             cached: None,
@@ -95,6 +116,9 @@ impl LapSummary {
             instance_num,
             custom_title: custom,
             filter_mode,
+            selected_stint_id: None,
+            auto_detect_attempted: BTreeMap::new(),
+            last_viewport_range: None,
             sort_col: SortColumn::Chronological,
             sort_asc: true,
             cached: None,
@@ -134,19 +158,136 @@ impl LapSummary {
             .get_value("pack_usable_kwh")
             .unwrap_or(6.5);
         let range_ms = view.timeline.range_ms();
+        let vp_start = *range_ms.start();
+        let vp_end = *range_ms.end();
         let active_day = view.timeline.active_track_day_id().map(str::to_owned);
+
+        // Gather all driving stints and lap annotations for the active track day
+        let all_anns = view.router.all_annotations_cached().unwrap_or_default();
+        let day_laps: Vec<&daqcore::storage::Annotation> = all_anns
+            .iter()
+            .filter(|a| {
+                active_day.as_deref().is_none_or(|d| a.track_day_id == d)
+                    && a.category.eq_ignore_ascii_case("lap")
+                    && a.end_utc_ms.is_some_and(|e| e > a.start_utc_ms)
+            })
+            .collect();
+        let mut stints: Vec<StintSummary> = all_anns
+            .iter()
+            .filter(|a| {
+                active_day.as_deref().is_none_or(|d| a.track_day_id == d)
+                    && a.category.eq_ignore_ascii_case("driving_stint")
+                    && a.end_utc_ms.is_some_and(|e| e > a.start_utc_ms)
+            })
+            .map(|a| {
+                let end = a.end_utc_ms.unwrap_or(a.start_utc_ms);
+                let lap_count = day_laps
+                    .iter()
+                    .filter(|l| {
+                        let mid = (l.start_utc_ms + l.end_utc_ms.unwrap_or(l.start_utc_ms)) / 2;
+                        mid >= a.start_utc_ms.saturating_sub(2_000)
+                            && mid <= end.saturating_add(2_000)
+                    })
+                    .count();
+                StintSummary {
+                    id: a.id.clone(),
+                    name: a.name.clone(),
+                    start_utc_ms: a.start_utc_ms,
+                    end_utc_ms: end,
+                    lap_count,
+                }
+            })
+            .collect();
+        stints.sort_by_key(|s| s.start_utc_ms);
+
+        // If the user navigated the timeline to a different stint, keep the stint selector synced
+        if self.last_viewport_range != Some((vp_start, vp_end)) {
+            self.last_viewport_range = Some((vp_start, vp_end));
+            if self.selected_stint_id.as_deref() != Some("")
+                && let Some(overlapping) = best_overlapping_stint(&stints, vp_start, vp_end)
+            {
+                self.selected_stint_id = Some(overlapping.id.clone());
+            }
+        }
+
+        // Resolve active stint for LapsOnly mode
+        let active_stint: Option<StintSummary> = if self.filter_mode == LapFilterMode::LapsOnly {
+            match self.selected_stint_id.as_deref() {
+                Some("") => None, // explicit "All Laps Today"
+                Some(id) => stints
+                    .iter()
+                    .find(|s| s.id == id)
+                    .cloned()
+                    .or_else(|| best_overlapping_stint(&stints, vp_start, vp_end).cloned())
+                    .or_else(|| stints.last().cloned()),
+                None => best_overlapping_stint(&stints, vp_start, vp_end)
+                    .cloned()
+                    .or_else(|| stints.last().cloned()),
+            }
+        } else {
+            None
+        };
+
+        let scoped_stint_id = active_stint.as_ref().map(|s| s.id.clone());
+        let scoped_range = active_stint
+            .as_ref()
+            .map(|s| (s.start_utc_ms, s.end_utc_ms));
+
+        // Auto-detect individual GPS laps when inspecting a driving stint that has no laps yet
+        let mut gps_loading_for_stint = false;
+        if self.filter_mode == LapFilterMode::LapsOnly
+            && let Some(stint) = &active_stint
+            && stint.lap_count == 0
+        {
+            let stint_dur_ms = stint.end_utc_ms.saturating_sub(stint.start_utc_ms);
+            if stint_dur_ms >= 15_000 {
+                let lat_series = view.query_signal_range(
+                    "gps_coordinates.latitude",
+                    stint.start_utc_ms..=stint.end_utc_ms,
+                    daqcore::router::Resolution::FullRes,
+                );
+                let lon_series = view.query_signal_range(
+                    "gps_coordinates.longitude",
+                    stint.start_utc_ms..=stint.end_utc_ms,
+                    daqcore::router::Resolution::FullRes,
+                );
+                let sample_count = lat_series.len().min(lon_series.len());
+                if sample_count < 20 {
+                    gps_loading_for_stint = true;
+                } else {
+                    let prev_count = self.auto_detect_attempted.get(&stint.id).copied();
+                    // Re-run only if we haven't tried yet, or significantly more GPS samples arrived
+                    if prev_count.is_none_or(|c| sample_count > c.saturating_add(50)) {
+                        self.auto_detect_attempted
+                            .insert(stint.id.clone(), sample_count);
+                        action_queue.push(action::AppAction::DetectLaps {
+                            gate: None,
+                            range_ms: Some((stint.start_utc_ms, stint.end_utc_ms)),
+                            auto_compare_best_two: true,
+                        });
+                    }
+                }
+            }
+        }
 
         let cache_key = LapSummaryCacheKey {
             data_revision: view.data_revision(),
             filter_mode: self.filter_mode,
+            scoped_stint_id: scoped_stint_id.clone(),
             pack_usable_wh_key: (pack_usable_kwh * 1000.0).round() as i64,
-            viewport_start_ms: *range_ms.start(),
-            viewport_end_ms: *range_ms.end(),
+            viewport_start_ms: vp_start,
+            viewport_end_ms: vp_end,
             active_track_day_id: active_day.clone(),
         };
 
         if self.cached.as_ref().is_none_or(|c| c.key != cache_key) {
-            let rows = compute_rows(view, self.filter_mode, pack_usable_kwh, active_day.as_deref());
+            let rows = compute_rows(
+                view,
+                self.filter_mode,
+                scoped_range,
+                pack_usable_kwh,
+                active_day.as_deref(),
+            );
             self.cached = Some(CachedLapSummary {
                 key: cache_key,
                 rows,
@@ -164,11 +305,14 @@ impl LapSummary {
         // Compact control bar
         let mut copy_csv = false;
         let mut compare_top_two = false;
+        let mut jump_to_stint: Option<StintSummary> = None;
+        let mut open_stint_laps: Option<StintSummary> = None;
+
         ui.horizontal_wrapped(|ui| {
             for mode in [
-                LapFilterMode::AllRuns,
                 LapFilterMode::LapsOnly,
                 LapFilterMode::StintsOnly,
+                LapFilterMode::AllRuns,
             ] {
                 if ui
                     .selectable_label(self.filter_mode == mode, mode.label())
@@ -178,18 +322,69 @@ impl LapSummary {
                     self.cached = None;
                 }
             }
+
+            // Stint dropdown when in Laps mode so users can effortlessly jump between stints
+            if self.filter_mode == LapFilterMode::LapsOnly && !stints.is_empty() {
+                ui.separator();
+                let combo_label = match &active_stint {
+                    Some(s) => format_stint_combo_label(s),
+                    None => format!("All Laps Today ({})", day_laps.len()),
+                };
+                egui::ComboBox::from_id_salt(("lap_summary_stint_picker", self.instance_num))
+                    .selected_text(combo_label)
+                    .width(210.0)
+                    .show_ui(ui, |ui| {
+                        let is_all = active_stint.is_none();
+                        if ui
+                            .selectable_label(is_all, format!("All Laps Today ({})", day_laps.len()))
+                            .clicked()
+                        {
+                            self.selected_stint_id = Some(String::new());
+                            self.cached = None;
+                        }
+                        ui.separator();
+                        for s in &stints {
+                            let is_cur = active_stint.as_ref().is_some_and(|a| a.id == s.id);
+                            if ui
+                                .selectable_label(is_cur, format_stint_combo_label(s))
+                                .clicked()
+                            {
+                                self.selected_stint_id = Some(s.id.clone());
+                                self.cached = None;
+                                jump_to_stint = Some(s.clone());
+                            }
+                        }
+                    });
+            }
+
             ui.separator();
+            let detect_label = if active_stint.as_ref().is_some_and(|s| s.lap_count > 0) {
+                "Re-detect Laps"
+            } else {
+                "Detect Laps"
+            };
             if ui
-                .small_button("Detect Laps")
-                .on_hover_text("Auto-detect GPS laps in the current viewport")
+                .small_button(detect_label)
+                .on_hover_text(
+                    "Auto-detect individual GPS laps inside the selected stint (or current viewport) and compare the 2 fastest laps",
+                )
                 .clicked()
             {
-                action_queue.push(action::AppAction::DetectLaps { gate: None });
+                if let Some(s) = &active_stint {
+                    self.auto_detect_attempted.remove(&s.id);
+                }
+                self.filter_mode = LapFilterMode::LapsOnly;
+                self.cached = None;
+                action_queue.push(action::AppAction::DetectLaps {
+                    gate: None,
+                    range_ms: scoped_range,
+                    auto_compare_best_two: true,
+                });
             }
             if ann_row_count >= 2
                 && ui
                     .small_button("Compare Best 2")
-                    .on_hover_text("Select the 2 fastest laps/runs for Scope & Scatter comparison")
+                    .on_hover_text("Overlay the 2 fastest laps (or longest stints) in Scope, Delta & Scatter plots")
                     .clicked()
             {
                 compare_top_two = true;
@@ -201,6 +396,15 @@ impl LapSummary {
                 copy_csv = true;
             }
         });
+
+        if let Some(stint) = jump_to_stint {
+            action_queue.push(action::AppAction::FocusAnnotation {
+                annotation_id: stint.id,
+                start_utc_ms: stint.start_utc_ms,
+                end_utc_ms: Some(stint.end_utc_ms),
+                toggle_compare: false,
+            });
+        }
 
         let Some(cached) = self.cached.as_ref() else {
             return egui_tiles::UiResponse::None;
@@ -223,9 +427,22 @@ impl LapSummary {
             let has_laps = ranked.iter().any(|r| r.category.eq_ignore_ascii_case("lap"));
             if has_laps {
                 ranked.retain(|r| r.category.eq_ignore_ascii_case("lap"));
+                // Ignore abbreviated partial crossings (< 70% median distance) when picking Best 2
+                if ranked.len() >= 3 {
+                    let mut dists: Vec<f64> = ranked.iter().map(|r| r.metrics.distance_m).collect();
+                    dists.sort_by(|a, b| a.total_cmp(b));
+                    let med = dists[dists.len() / 2];
+                    let full_laps: Vec<&LapSummaryRow> = ranked
+                        .iter()
+                        .copied()
+                        .filter(|r| r.metrics.distance_m >= med * 0.7)
+                        .collect();
+                    if full_laps.len() >= 2 {
+                        ranked = full_laps;
+                    }
+                }
                 ranked.sort_by(|a, b| a.metrics.duration_s.total_cmp(&b.metrics.duration_s));
             } else {
-                // For stints, compare the two longest real driving runs
                 ranked.sort_by(|a, b| b.metrics.distance_m.total_cmp(&a.metrics.distance_m));
             }
             action_queue.push(action::AppAction::ClearComparisonSelection);
@@ -241,7 +458,33 @@ impl LapSummary {
             }
         }
 
-        // Pinned Mean +/- Std KPI strip (always visible without scrolling past 20+ stints)
+        // Empty-state banner in Laps mode when GPS is loading or stint is not a closed loop
+        if self.filter_mode == LapFilterMode::LapsOnly && cached.rows.is_empty() {
+            let msg = if gps_loading_for_stint {
+                if let Some(s) = &active_stint {
+                    format!("Loading GPS fixes to auto-detect individual laps in {}...", s.name)
+                } else {
+                    "Loading GPS fixes to detect laps...".to_owned()
+                }
+            } else if let Some(s) = &active_stint {
+                let dur_s = (s.end_utc_ms - s.start_utc_ms) as f64 / 1000.0;
+                format!(
+                    "No closed-loop laps detected in {} ({:.0}s). Pick another stint above, click 'Stints' to compare full runs, or set a Start/Finish gate on the GPS Track map.",
+                    s.name, dur_s
+                )
+            } else {
+                "No laps detected yet on this track day. Select a Driving Stint above or click 'Detect Laps'.".to_owned()
+            };
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(msg)
+                    .size(11.5)
+                    .color(ui.visuals().weak_text_color()),
+            );
+            return egui_tiles::UiResponse::None;
+        }
+
+        // Pinned Mean +/- Std KPI strip
         let stat_rows: Vec<&LapSummaryRow> = if selected_ids.len() >= 2 {
             cached
                 .rows
@@ -275,13 +518,15 @@ impl LapSummary {
             };
             let scope_lbl = if selected_ids.len() >= 2 {
                 format!("Compared (n={})", stat_rows.len())
+            } else if let Some(s) = &active_stint {
+                format!("{} Laps (n={})", s.name, stat_rows.len())
             } else {
-                format!("Session Runs (n={})", stat_rows.len())
+                format!("Runs (n={})", stat_rows.len())
             };
             ui.label(
                 egui::RichText::new(format!(
                     "{scope_lbl} Mean ± Std:  Time {} s | Net {} Wh | RMS {} kW | Max |Ay| {} g",
-                    format_mean_std(dur_s, 1),
+                    format_mean_std(dur_s, 2),
                     format_mean_std(wh_s, 1),
                     format_mean_std(pwr_s, 1),
                     format_mean_std(lat_s, 2),
@@ -315,7 +560,6 @@ impl LapSummary {
             if self.sort_asc { ord } else { ord.reverse() }
         });
 
-        // Only compute BEST / Δ Best across actual laps (not heterogeneous stint durations)
         let best_duration_s = cached
             .rows
             .iter()
@@ -327,6 +571,10 @@ impl LapSummary {
             .map(|r| r.metrics.duration_s)
             .fold(f64::INFINITY, f64::min);
 
+        let show_stint_drilldown = self.filter_mode != LapFilterMode::LapsOnly;
+        let stint_by_id: BTreeMap<&str, &StintSummary> =
+            stints.iter().map(|s| (s.id.as_str(), s)).collect();
+
         let mut next_sort = None;
         let mut clicked_row: Option<(String, i64, i64, bool)> = None;
 
@@ -334,24 +582,28 @@ impl LapSummary {
             .id_salt(("lap_summary_hscroll", self.instance_num))
             .show(ui, |ui| {
                 use egui_extras::{Column, TableBuilder};
-                let table = TableBuilder::new(ui)
+                let mut table = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     .column(Column::exact(32.0)) // Cmp
-                    .column(Column::initial(135.0).at_least(90.0)) // Run / Lap
+                    .column(Column::initial(145.0).at_least(96.0)); // Lap / Run
+                if show_stint_drilldown {
+                    table = table.column(Column::initial(74.0).at_least(64.0)); // Laps drill-down
+                }
+                table = table
                     .column(Column::initial(64.0).at_least(52.0)) // Time
                     .column(Column::initial(62.0).at_least(52.0)) // Delta
                     .column(Column::initial(62.0).at_least(52.0)) // Dist
-                    .column(Column::initial(92.0).at_least(76.0)) // Avg/Max m/s
+                    .column(Column::initial(90.0).at_least(76.0)) // Avg/Max m/s
                     .column(Column::initial(64.0).at_least(54.0)) // Net Wh
-                    .column(Column::initial(58.0).at_least(48.0)) // Regen %
-                    .column(Column::initial(92.0).at_least(76.0)) // Avg/RMS kW
-                    .column(Column::initial(60.0).at_least(50.0)) // Est Laps
-                    .column(Column::initial(112.0).at_least(90.0)) // Max G (Ay/Ax/Brk)
-                    .column(Column::initial(104.0).at_least(86.0)) // Coast/Brk/Ovlp %
-                    .column(Column::initial(108.0).at_least(86.0)) // Peak Temps
-                    .column(Column::initial(48.0).at_least(40.0)); // Faults
+                    .column(Column::initial(56.0).at_least(48.0)) // Regen %
+                    .column(Column::initial(90.0).at_least(76.0)) // Avg/RMS kW
+                    .column(Column::initial(58.0).at_least(48.0)) // Pack %
+                    .column(Column::initial(110.0).at_least(90.0)) // Ay/Ax/Brk g
+                    .column(Column::initial(100.0).at_least(86.0)) // Cst/Brk/Ovl%
+                    .column(Column::initial(104.0).at_least(86.0)) // Pack/IGBT/Mot
+                    .column(Column::initial(46.0).at_least(40.0)); // Flts
 
                 table
                     .header(20.0, |mut header| {
@@ -365,7 +617,10 @@ impl LapSummary {
                                         label.to_owned()
                                     };
                                     if ui
-                                        .selectable_label(active, egui::RichText::new(text).strong().small())
+                                        .selectable_label(
+                                            active,
+                                            egui::RichText::new(text).strong().small(),
+                                        )
                                         .clicked()
                                     {
                                         next_sort = Some(col);
@@ -373,9 +628,24 @@ impl LapSummary {
                                 });
                             };
                         header.col(|ui| {
-                            ui.label(egui::RichText::new("Cmp").strong().small());
+                            ui.label(egui::RichText::new("Cmp").strong().small())
+                                .on_hover_text("Check 2+ rows to overlay & compare on all plots");
                         });
-                        sort_hdr(&mut header, "Run / Lap", SortColumn::Chronological);
+                        sort_hdr(
+                            &mut header,
+                            if self.filter_mode == LapFilterMode::LapsOnly {
+                                "Lap"
+                            } else {
+                                "Run / Lap"
+                            },
+                            SortColumn::Chronological,
+                        );
+                        if show_stint_drilldown {
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Laps").strong().small())
+                                    .on_hover_text("Open individual detected laps inside a stint");
+                            });
+                        }
                         sort_hdr(&mut header, "Time (s)", SortColumn::Duration);
                         header.col(|ui| {
                             ui.label(egui::RichText::new("Δ Best").strong().small());
@@ -390,7 +660,10 @@ impl LapSummary {
                         });
                         sort_hdr(&mut header, "Avg/RMS kW", SortColumn::RmsPower);
                         header.col(|ui| {
-                            ui.label(egui::RichText::new("Est Laps").strong().small());
+                            ui.label(egui::RichText::new("Pack %").strong().small())
+                                .on_hover_text(format!(
+                                    "Percent of usable accumulator ({pack_usable_kwh:.1} kWh) consumed by this lap/run"
+                                ));
                         });
                         sort_hdr(&mut header, "Ay/Ax/Brk g", SortColumn::MaxLatG);
                         sort_hdr(&mut header, "Cst/Brk/Ovl%", SortColumn::CoastingPct);
@@ -420,7 +693,11 @@ impl LapSummary {
                                 tr.col(|ui| {
                                     if let Some(id) = &row.annotation_id {
                                         let mut checked = is_selected;
-                                        if ui.checkbox(&mut checked, "").changed() {
+                                        if ui
+                                            .checkbox(&mut checked, "")
+                                            .on_hover_text("Toggle in multi-lap comparison overlay")
+                                            .changed()
+                                        {
                                             clicked_row = Some((
                                                 id.clone(),
                                                 row.start_utc_ms,
@@ -442,7 +719,9 @@ impl LapSummary {
                                         } else {
                                             ui.visuals().text_color()
                                         });
-                                    let resp = ui.selectable_label(is_selected, label);
+                                    let resp = ui
+                                        .selectable_label(is_selected, label)
+                                        .on_hover_text("Click to focus · Shift-click or check Cmp to compare");
                                     if resp.clicked()
                                         && let Some(id) = &row.annotation_id
                                     {
@@ -455,6 +734,31 @@ impl LapSummary {
                                         ));
                                     }
                                 });
+                                if show_stint_drilldown {
+                                    tr.col(|ui| {
+                                        if !is_lap
+                                            && let Some(id) = row.annotation_id.as_deref()
+                                            && let Some(stint) = stint_by_id.get(id)
+                                        {
+                                            let btn_lbl = if stint.lap_count > 0 {
+                                                format!("{} laps", stint.lap_count)
+                                            } else {
+                                                "Find Laps".to_owned()
+                                            };
+                                            if ui
+                                                .small_button(btn_lbl)
+                                                .on_hover_text(
+                                                    "Detect and inspect individual laps inside this stint",
+                                                )
+                                                .clicked()
+                                            {
+                                                open_stint_laps = Some((*stint).clone());
+                                            }
+                                        } else {
+                                            ui.label(egui::RichText::new("--").weak().small());
+                                        }
+                                    });
+                                }
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!("{:.2}", m.duration_s))
@@ -519,11 +823,19 @@ impl LapSummary {
                                     );
                                 });
                                 tr.col(|ui| {
-                                    let s = m
-                                        .est_endurance_laps
-                                        .map(|l| format!("{l:.1}"))
-                                        .unwrap_or_else(|| "--".to_owned());
-                                    ui.label(egui::RichText::new(s).font(mono.clone()));
+                                    let usable_wh = (pack_usable_kwh * 1000.0).max(1.0);
+                                    let pct = 100.0 * m.net_energy_wh / usable_wh;
+                                    let txt = if m.net_energy_wh > 0.0 {
+                                        format!("{pct:.1}%")
+                                    } else {
+                                        "--".to_owned()
+                                    };
+                                    let lbl = ui.label(egui::RichText::new(txt).font(mono.clone()));
+                                    if let Some(repeats) = m.est_endurance_laps {
+                                        lbl.on_hover_text(format!(
+                                            "{pct:.2}% of {pack_usable_kwh:.1} kWh usable pack (~{repeats:.1}x repeats on full pack)"
+                                        ));
+                                    }
                                 });
                                 tr.col(|ui| {
                                     ui.label(
@@ -573,7 +885,7 @@ impl LapSummary {
                             });
                         }
 
-                        // Mean +/- Std footer row across compared (or all) runs
+                        // Mean +/- Std footer row across compared (or all) rows
                         let stat_rows: Vec<&LapSummaryRow> = if selected_ids.len() >= 2 {
                             cached
                                 .rows
@@ -613,6 +925,9 @@ impl LapSummary {
                                         .color(accent),
                                     );
                                 });
+                                if show_stint_drilldown {
+                                    tr.col(|_| {});
+                                }
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format_mean_std(dur_s, 2))
@@ -680,7 +995,25 @@ impl LapSummary {
                 self.sort_asc = true;
             }
         }
-        if let Some((annotation_id, start_utc_ms, end_utc_ms, toggle_compare)) = clicked_row {
+        if let Some(stint) = open_stint_laps {
+            self.selected_stint_id = Some(stint.id.clone());
+            self.filter_mode = LapFilterMode::LapsOnly;
+            self.cached = None;
+            action_queue.push(action::AppAction::FocusAnnotation {
+                annotation_id: stint.id.clone(),
+                start_utc_ms: stint.start_utc_ms,
+                end_utc_ms: Some(stint.end_utc_ms),
+                toggle_compare: false,
+            });
+            if stint.lap_count == 0 {
+                self.auto_detect_attempted.remove(&stint.id);
+                action_queue.push(action::AppAction::DetectLaps {
+                    gate: None,
+                    range_ms: Some((stint.start_utc_ms, stint.end_utc_ms)),
+                    auto_compare_best_two: true,
+                });
+            }
+        } else if let Some((annotation_id, start_utc_ms, end_utc_ms, toggle_compare)) = clicked_row {
             action_queue.push(action::AppAction::FocusAnnotation {
                 annotation_id,
                 start_utc_ms,
@@ -690,6 +1023,37 @@ impl LapSummary {
         }
 
         egui_tiles::UiResponse::None
+    }
+}
+
+fn best_overlapping_stint(
+    stints: &[StintSummary],
+    vp_start: i64,
+    vp_end: i64,
+) -> Option<&StintSummary> {
+    stints
+        .iter()
+        .filter_map(|s| {
+            let ov_start = s.start_utc_ms.max(vp_start);
+            let ov_end = s.end_utc_ms.min(vp_end);
+            let overlap = ov_end.saturating_sub(ov_start);
+            (overlap > 0).then_some((overlap, s))
+        })
+        .max_by_key(|(ov, _)| *ov)
+        .map(|(_, s)| s)
+}
+
+fn format_stint_combo_label(s: &StintSummary) -> String {
+    let dur_s = (s.end_utc_ms - s.start_utc_ms).max(0) / 1000;
+    let dur_str = if dur_s >= 60 {
+        format!("{}m{:02}s", dur_s / 60, dur_s % 60)
+    } else {
+        format!("{dur_s}s")
+    };
+    if s.lap_count > 0 {
+        format!("{} ({dur_str}, {} laps)", s.name, s.lap_count)
+    } else {
+        format!("{} ({dur_str})", s.name)
     }
 }
 
@@ -704,6 +1068,7 @@ fn format_mean_std(ms: daqcore::analysis::MeanStd, decimals: usize) -> String {
 fn compute_rows(
     view: &workspace_view::WorkspaceDataView<'_>,
     filter_mode: LapFilterMode,
+    scoped_range: Option<(i64, i64)>,
     pack_usable_kwh: f64,
     active_track_day_id: Option<&str>,
 ) -> Vec<LapSummaryRow> {
@@ -732,13 +1097,27 @@ fn compute_rows(
                     a.category.eq_ignore_ascii_case("lap")
                         || a.category.eq_ignore_ascii_case("driving_stint")
                 }
-                LapFilterMode::LapsOnly => a.category.eq_ignore_ascii_case("lap"),
+                LapFilterMode::LapsOnly => {
+                    if !a.category.eq_ignore_ascii_case("lap") {
+                        return false;
+                    }
+                    if let Some((s0, s1)) = scoped_range {
+                        let mid = (a.start_utc_ms + end) / 2;
+                        mid >= s0.saturating_sub(2_000) && mid <= s1.saturating_add(2_000)
+                    } else {
+                        true
+                    }
+                }
                 LapFilterMode::StintsOnly => a.category.eq_ignore_ascii_case("driving_stint"),
             }
         })
         .collect();
 
     if matching.is_empty() {
+        if filter_mode == LapFilterMode::LapsOnly {
+            // In Laps mode, show an explicit empty-state banner instead of disguising a whole viewport as a lap
+            return Vec::new();
+        }
         let r = view.timeline.range_ms();
         let start = *r.start();
         let end = *r.end();
@@ -796,8 +1175,8 @@ fn query_metrics_for_range(
     };
     let speed = view.query_signal_range("vd.speed_mps", range.clone(), res);
     let power = view.query_signal_range("battery.power_kw", range.clone(), res);
-    let ax = view.query_signal_range("IMU_acceleration.X_axis", range.clone(), res);
-    let ay = view.query_signal_range("IMU_acceleration.Y_axis", range.clone(), res);
+    let ax = view.query_signal_range("vd.ax_filt_g", range.clone(), res);
+    let ay = view.query_signal_range("vd.ay_filt_g", range.clone(), res);
     let throttle = view.query_signal_range("pedals.throttle", range.clone(), res);
     let brake = view.query_signal_range("pedals.brake", range.clone(), res);
     let pack_temp = view.query_signal_range("battery.pack_temp_c", range.clone(), res);

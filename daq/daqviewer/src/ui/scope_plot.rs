@@ -766,7 +766,7 @@ impl Scope {
             .any(|c| is_lap_delta_signal(&c.signal_id));
         if has_lap_delta && (!is_comparison || x_mode != ScopeXAxisMode::TrackDistance) {
             let hint = if !is_comparison {
-                "Lap delta channels need 2+ compared laps (Shift-click laps in Timeline or Lap Summary)"
+                "Check 2+ individual laps in Lap Summary above (or click 'Compare Best 2') to view Time & Energy Delta"
             } else {
                 "Switch X-axis to Dist (m) in the ... menu to display lap delta vs track distance"
             };

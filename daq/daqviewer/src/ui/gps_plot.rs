@@ -534,6 +534,8 @@ impl GpsPlot {
             }
             action_queue.push(crate::action::AppAction::DetectLaps {
                 gate: self.start_finish_gate,
+                range_ms: None,
+                auto_compare_best_two: true,
             });
         }
 

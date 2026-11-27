@@ -52,6 +52,8 @@ pub enum AppAction {
     ToggleFoldGaps,
     DetectLaps {
         gate: Option<daqcore::analysis::StartFinishGate>,
+        range_ms: Option<(i64, i64)>,
+        auto_compare_best_two: bool,
     },
     FocusAnnotation {
         annotation_id: String,
@@ -136,7 +138,11 @@ impl AppAction {
             ),
             (
                 "Detect GPS Laps in Current Window",
-                Self::DetectLaps { gate: None },
+                Self::DetectLaps {
+                    gate: None,
+                    range_ms: None,
+                    auto_compare_best_two: true,
+                },
             ),
             (
                 "Export Dataset (Parquet / CSV / MATLAB .mat)...",
