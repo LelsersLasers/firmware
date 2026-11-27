@@ -514,6 +514,35 @@ impl Scope {
                     );
                 }
             }
+            // Horizontal engineering reference / derating limit lines (e.g. 80 kW, 60 C, 115 C, 50%)
+            for ref_line in &self.config.reference_lines {
+                if !ref_line.value.is_finite() {
+                    continue;
+                }
+                let unit_idx = if ref_line.unit.trim().is_empty() {
+                    0
+                } else {
+                    cached
+                        .unit_groups
+                        .iter()
+                        .position(|g| {
+                            g.ends_with(&format!("|{}", ref_line.unit.trim()))
+                                || g.ends_with(&format!(":{}", ref_line.unit.trim()))
+                        })
+                        .unwrap_or(0)
+                };
+                if let Some(tf) = cached.unit_transforms.get(unit_idx) {
+                    let y_plot = tf.phys_to_plot(ref_line.value);
+                    let [r, g, b] = ref_line.color_rgb;
+                    let line_color = Color32::from_rgba_unmultiplied(r, g, b, 195);
+                    plot.hline(
+                        egui_plot::HLine::new(ref_line.label.clone(), y_plot)
+                            .color(line_color)
+                            .style(egui_plot::LineStyle::dashed_loose())
+                            .width(1.25_f32),
+                    );
+                }
+            }
             if !is_comparison && let Some(x) = to_x(view.timeline.setpoint_utc_ms()) {
                 plot.vline(
                     egui_plot::VLine::new("", x)
@@ -693,6 +722,63 @@ impl Scope {
             );
         }
         let frame = *response.transform.frame();
+        if !self.config.reference_lines.is_empty() {
+            let painter = ui.painter_at(frame);
+            let font = egui::FontId::monospace(9.5);
+            for ref_line in &self.config.reference_lines {
+                if !ref_line.value.is_finite() || ref_line.label.trim().is_empty() {
+                    continue;
+                }
+                let unit_idx = if ref_line.unit.trim().is_empty() {
+                    0
+                } else {
+                    cached
+                        .unit_groups
+                        .iter()
+                        .position(|g| {
+                            g.ends_with(&format!("|{}", ref_line.unit.trim()))
+                                || g.ends_with(&format!(":{}", ref_line.unit.trim()))
+                        })
+                        .unwrap_or(0)
+                };
+                if let Some(tf) = cached.unit_transforms.get(unit_idx) {
+                    let y_plot = tf.phys_to_plot(ref_line.value);
+                    let screen_pos = response
+                        .transform
+                        .position_from_point(&egui_plot::PlotPoint::new(0.0, y_plot));
+                    if screen_pos.y >= frame.top() + 8.0 && screen_pos.y <= frame.bottom() - 8.0 {
+                        let [r, g, b] = ref_line.color_rgb;
+                        let color = Color32::from_rgb(r, g, b);
+                        painter.text(
+                            egui::pos2(frame.right() - 6.0, screen_pos.y - 2.0),
+                            egui::Align2::RIGHT_BOTTOM,
+                            &ref_line.label,
+                            font.clone(),
+                            color,
+                        );
+                    }
+                }
+            }
+        }
+        let has_lap_delta = self
+            .channels
+            .iter()
+            .any(|c| is_lap_delta_signal(&c.signal_id));
+        if has_lap_delta && (!is_comparison || x_mode != ScopeXAxisMode::TrackDistance) {
+            let hint = if !is_comparison {
+                "Lap delta channels need 2+ compared laps (Shift-click laps in Timeline or Lap Summary)"
+            } else {
+                "Switch X-axis to Dist (m) in the ... menu to display lap delta vs track distance"
+            };
+            let painter = ui.painter_at(frame);
+            painter.text(
+                egui::pos2(frame.center().x, frame.top() + 14.0),
+                egui::Align2::CENTER_TOP,
+                hint,
+                egui::FontId::proportional(11.0),
+                ui.visuals().weak_text_color(),
+            );
+        }
         let discrete_rect = ui::scope::channel_selector::state_strips(
             ui,
             view,
@@ -879,8 +965,8 @@ impl Scope {
                 format!(" {unit}")
             };
             let line = format!(
-                "{label}: min {:.2} | max {:.2} | avg {:.2} | sum {:.2} | Δ {:+.2}{unit_suffix}",
-                st.min, st.max, st.avg, st.sum, st.delta
+                "{label}: min {:.2} | max {:.2} | avg {:.2} | rms {:.2} | std {:.2} | sum {:.2} | Δ {:+.2}{unit_suffix}",
+                st.min, st.max, st.avg, st.rms, st.std_dev, st.sum, st.delta
             );
             let galley = painter.layout_no_wrap(line, font.clone(), color);
             max_w = max_w.max(galley.size().x);

@@ -98,6 +98,14 @@ fn default_true() -> bool {
     true
 }
 
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn is_default_fit_mode(mode: &ui::xy_scatter::ScatterFitMode) -> bool {
+    *mode == ui::xy_scatter::ScatterFitMode::None
+}
+
 fn default_schema_version() -> u32 {
     DAQVIEW_SCHEMA_VERSION
 }
@@ -204,6 +212,16 @@ pub enum PaneSpec {
         equal_aspect: bool,
         #[serde(default)]
         show_g_rings: bool,
+        #[serde(default, skip_serializing_if = "is_default_fit_mode")]
+        fit_mode: ui::xy_scatter::ScatterFitMode,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter_expr: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        color_by_run: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        show_unity_line: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        power_limit_kw: Option<f64>,
     },
     #[serde(alias = "gps_map")]
     GpsPlot {
@@ -817,6 +835,11 @@ fn capture_widget_spec(widget: &widgets::Widget) -> PaneSpec {
             z_color_signal: scatter.z_color_signal.clone(),
             equal_aspect: scatter.equal_aspect,
             show_g_rings: scatter.show_g_rings,
+            fit_mode: scatter.fit_mode,
+            filter_expr: scatter.filter_expr.clone(),
+            color_by_run: scatter.color_by_run,
+            show_unity_line: scatter.show_unity_line,
+            power_limit_kw: scatter.power_limit_kw,
         },
         widgets::Widget::GpsPlot(gps) => {
             let color_signal = gps.overlay_signal().map(|(sig, _)| sig.clone());
@@ -1158,6 +1181,11 @@ fn instantiate_pane_spec_with_reuse(
             z_color_signal,
             equal_aspect,
             show_g_rings,
+            fit_mode,
+            filter_expr,
+            color_by_run,
+            show_unity_line,
+            power_limit_kw,
         } => {
             let id = widget_ids.next(widget_constructor::WidgetKind::XYScatter);
             let effective_title = if title.is_empty() {
@@ -1179,6 +1207,11 @@ fn instantiate_pane_spec_with_reuse(
                 *equal_aspect,
                 *show_g_rings,
             );
+            w.fit_mode = *fit_mode;
+            w.set_filter_expr(filter_expr.clone());
+            w.color_by_run = *color_by_run;
+            w.show_unity_line = *show_unity_line;
+            w.power_limit_kw = *power_limit_kw;
             w.set_custom_title(*custom_title && !title.is_empty());
             Some(widgets::Widget::XYScatter(w))
         }

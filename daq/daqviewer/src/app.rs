@@ -560,6 +560,59 @@ impl ViewerState {
                 let next = !self.router.timeline().collapse_idle_gaps();
                 self.router.timeline_mut().set_collapse_idle_gaps(next);
             }
+            action::AppAction::DetectLaps { gate } => {
+                let start_ms = self.router.timeline().start_utc_ms();
+                let end_ms = self.router.timeline().end_utc_ms();
+                let range = start_ms..=end_ms.max(start_ms);
+                let lat = self.router.query_signal(
+                    "gps_coordinates.latitude",
+                    range.clone(),
+                    daqcore::router::Resolution::FullRes,
+                );
+                let lon = self.router.query_signal(
+                    "gps_coordinates.longitude",
+                    range,
+                    daqcore::router::Resolution::FullRes,
+                );
+                let staleness_ms = self
+                    .router
+                    .formula_engine()
+                    .max_staleness_ms()
+                    .max(1_000);
+                let gps_pts = ui::gps_plot::filter_and_align_gps_points(
+                    &lat,
+                    &lon,
+                    staleness_ms,
+                    Some(2_000.0),
+                );
+                let cfg = daqcore::analysis::LapDetectionConfig::default();
+                let resolved_gate = gate.or_else(|| {
+                    daqcore::analysis::infer_start_finish_gate(&gps_pts, cfg.auto_gate_half_width_m)
+                });
+                if let Some(active_gate) = resolved_gate {
+                    let laps = daqcore::analysis::detect_laps_from_gps(&gps_pts, active_gate, cfg);
+                    if !laps.is_empty() {
+                        let track_day_id = self
+                            .router
+                            .timeline()
+                            .active_track_day_id()
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                self.router
+                                    .partitions()
+                                    .iter()
+                                    .find(|p| p.start_utc_ms <= end_ms && p.end_utc_ms >= start_ms)
+                                    .map(|p| p.track_day_id.clone())
+                            })
+                            .unwrap_or_else(|| "session".to_owned());
+                        let now_ms = daqcore::time::Time::now().unix_millis();
+                        for lap in &laps {
+                            let ann = lap.to_annotation(&track_day_id, now_ms);
+                            let _ = self.router.upsert_annotation(&ann);
+                        }
+                    }
+                }
+            }
             action::AppAction::Undo => {
                 if let Some(snapshot) = self.history.step_undo() {
                     history::apply_snapshot(

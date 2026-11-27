@@ -19,10 +19,13 @@ const QUICK_COLOR_CHANNELS: &[(&str, &str, &str)] = &[
     ("Speed", "gps_speed_heading.gps_speed", "m/s"),
     ("Long G", "IMU_acceleration.X_axis", "g"),
     ("Lat G", "IMU_acceleration.Y_axis", "g"),
+    ("Comb G", "vd.total_accel_g", "g"),
     ("Yaw Rate", "IMU_angular_rate.Z_axis", "deg/s"),
+    ("Understeer", "vd.understeer_deg", "deg"),
     ("Throttle", "pedals.throttle", "%"),
-    ("Brake", "pedals.brake", "%"),
+    ("Brake", "brakes.pressure_psi", "psi"),
     ("Pack kW", "battery.power_kw", "kW"),
+    ("Eff %", "powertrain.efficiency_pct", "%"),
 ];
 
 // Satellite imagery tile source
@@ -81,6 +84,7 @@ pub struct GpsPlot {
     map_memory: walkers::MapMemory,
     overlay_signal: Option<(String, String)>,
     max_distance_meters: f64,
+    start_finish_gate: Option<daqcore::analysis::StartFinishGate>,
     show_picker: bool,
     search_query: String,
     cached_data: Option<CachedGpsData>,
@@ -95,6 +99,7 @@ impl GpsPlot {
             map_memory: walkers::MapMemory::default(),
             overlay_signal: Some(("gps_speed_heading.gps_speed".to_owned(), "m/s".to_owned())),
             max_distance_meters: DEFAULT_MAX_DISTANCE_METERS,
+            start_finish_gate: None,
             show_picker: false,
             search_query: String::new(),
             cached_data: None,
@@ -145,6 +150,7 @@ impl GpsPlot {
         &mut self,
         ui: &mut eframe::egui::Ui,
         view: &workspace_view::WorkspaceDataView<'_>,
+        action_queue: &mut Vec<crate::action::AppAction>,
     ) -> egui_tiles::UiResponse {
         let pane_rect = ui.max_rect();
         if let Some(payload) =
@@ -357,6 +363,9 @@ impl GpsPlot {
 
         // Single compact header strip: Color pill + min/max gradient + Recenter + `…` menu
         let mut clear_color = false;
+        let mut set_gate_at_playhead = false;
+        let mut clear_gate = false;
+        let mut detect_laps_clicked = false;
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
 
@@ -473,12 +482,59 @@ impl GpsPlot {
                     clear_color = true;
                     ui.close();
                 }
+                ui.separator();
+                ui.label(eframe::egui::RichText::new("GPS Lap Detection").weak().small());
+                if ui
+                    .button("Set S/F Gate at Playhead")
+                    .on_hover_text("Place a 30m Start/Finish timing line perpendicular to car heading at the playhead")
+                    .clicked()
+                {
+                    set_gate_at_playhead = true;
+                    ui.close();
+                }
+                if ui
+                    .button("Detect Laps in Window")
+                    .on_hover_text("Detect closed-loop laps using the S/F gate (or auto-infer a gate) and add lap annotations")
+                    .clicked()
+                {
+                    detect_laps_clicked = true;
+                    ui.close();
+                }
+                if self.start_finish_gate.is_some() && ui.button("Clear S/F Gate").clicked() {
+                    clear_gate = true;
+                    ui.close();
+                }
             });
         });
 
         if clear_color {
             self.overlay_signal = None;
             self.show_picker = false;
+        }
+        if clear_gate {
+            self.start_finish_gate = None;
+        }
+        if set_gate_at_playhead {
+            let pts = self
+                .cached_data
+                .as_ref()
+                .map(|c| c.gps_points.as_slice())
+                .unwrap_or(&[]);
+            self.start_finish_gate = build_gate_at_timestamp(pts, setpoint_ms, 15.0)
+                .or_else(|| daqcore::analysis::infer_start_finish_gate(pts, 15.0));
+        }
+        if detect_laps_clicked {
+            if self.start_finish_gate.is_none() {
+                let pts = self
+                    .cached_data
+                    .as_ref()
+                    .map(|c| c.gps_points.as_slice())
+                    .unwrap_or(&[]);
+                self.start_finish_gate = daqcore::analysis::infer_start_finish_gate(pts, 15.0);
+            }
+            action_queue.push(crate::action::AppAction::DetectLaps {
+                gate: self.start_finish_gate,
+            });
         }
 
         let center_pos = playhead_fix
@@ -503,6 +559,7 @@ impl GpsPlot {
                     setpoint_ms,
                     playhead_pos: playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)),
                     hover_pos: hover_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)),
+                    start_finish_gate: self.start_finish_gate,
                     hovered_utc_ms: Rc::clone(&hovered_out),
                     clicked_utc_ms: Rc::clone(&clicked_out),
                 },
@@ -700,8 +757,29 @@ struct CarTrajectoryPlugin {
     setpoint_ms: i64,
     playhead_pos: Option<walkers::Position>,
     hover_pos: Option<walkers::Position>,
+    start_finish_gate: Option<daqcore::analysis::StartFinishGate>,
     hovered_utc_ms: Rc<Cell<Option<i64>>>,
     clicked_utc_ms: Rc<Cell<Option<i64>>>,
+}
+
+fn build_gate_at_timestamp(
+    gps_points: &[(i64, f64, f64)],
+    target_ms: i64,
+    half_width_m: f64,
+) -> Option<daqcore::analysis::StartFinishGate> {
+    if gps_points.len() < 2 {
+        return None;
+    }
+    let idx = gps_points
+        .partition_point(|&(t, _, _)| t <= target_ms)
+        .saturating_sub(1)
+        .min(gps_points.len().saturating_sub(2));
+    let (_, lat0, lon0) = gps_points[idx];
+    let (_, lat1, lon1) = gps_points[idx + 1];
+    let cos_lat = lat0.to_radians().cos().max(1e-6);
+    let de = (lon1 - lon0).to_radians() * EARTH_RADIUS_METERS * cos_lat;
+    let dn = (lat1 - lat0).to_radians() * EARTH_RADIUS_METERS;
+    daqcore::analysis::StartFinishGate::from_center_and_heading(lat0, lon0, de, dn, half_width_m)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -825,6 +903,32 @@ impl walkers::Plugin for CarTrajectoryPlugin {
 
         let theme = ui::theme::get_theme(ui.ctx());
 
+        // Start/Finish timing gate overlay
+        if let Some(gate) = self.start_finish_gate {
+            let p1 = projector
+                .project(walkers::lon_lat(gate.lon1, gate.lat1))
+                .to_pos2();
+            let p2 = projector
+                .project(walkers::lon_lat(gate.lon2, gate.lat2))
+                .to_pos2();
+            painter.line_segment(
+                [p1, p2],
+                eframe::egui::Stroke::new(4.5_f32, eframe::egui::Color32::BLACK),
+            );
+            painter.line_segment(
+                [p1, p2],
+                eframe::egui::Stroke::new(2.2_f32, eframe::egui::Color32::WHITE),
+            );
+            let mid = p1.lerp(p2, 0.5);
+            painter.text(
+                mid - eframe::egui::vec2(0.0, 10.0),
+                eframe::egui::Align2::CENTER_BOTTOM,
+                "S/F",
+                eframe::egui::FontId::monospace(11.0),
+                eframe::egui::Color32::WHITE,
+            );
+        }
+
         // Playhead (`setpoint`) vehicle marker
         if let Some(play_pos) = self.playhead_pos {
             let screen_pt = projector.project(play_pos).to_pos2();
@@ -904,16 +1008,17 @@ mod tests {
             )),
             ..Default::default()
         };
+        let mut actions = Vec::new();
         let _ = ctx.run(raw_input.clone(), |ctx| {
             eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = gps.show(ui, &view);
+                let _ = gps.show(ui, &view, &mut actions);
             });
         });
 
         gps.show_picker = true;
         let _ = ctx.run(raw_input, |ctx| {
             eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = gps.show(ui, &view);
+                let _ = gps.show(ui, &view, &mut actions);
             });
         });
     }
