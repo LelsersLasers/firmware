@@ -1,13 +1,13 @@
 {
   "id": "powertrain_accumulator",
   "schema_version": 1,
-  "name": "Powertrain — Accumulator, Torque & Motor Speeds",
-  "description": "Powertrain and HV accumulator workspace replacing plot_factory/configs/powertrain/*.toml: Battery Power & Current, Motor Speeds, Requested vs Actual Torque, and Power vs Voltage scatters.",
+  "name": "Powertrain — Accumulator, Torque, Efficiency & Overload",
+  "description": "Powertrain & HV accumulator workspace: Battery V/I/Power/Energy with 80 kW rules limit, DC vs Mechanical Power (T*w), Battery I vs Torque, Pack R_int fit, Throttle vs Fx & Torque, AMK Overload Counters with 50% derate line, Tractive Force vs Speed (80 kW hyperbola), and Inverter Power GPS Track.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
     "dir": "horizontal",
-    "shares": [0.6, 0.4],
+    "shares": [0.58, 0.42],
     "children": [
       {
         "type": "linear",
@@ -15,16 +15,67 @@
         "shares": [0.5, 0.5],
         "children": [
           {
-            "type": "pane",
-            "widget": "scope",
-            "title": "Battery Power and Current",
-            "x_mode": "utc_time",
-            "channels": [
-              { "signal_id": "battery.power_kw" },
-              { "signal_id": "pack_stats.pack_current" },
-              { "signal_id": "battery.voltage_v" },
-              { "signal_id": "pack_stats.pack_voltage" },
-              { "signal_id": "battery.energy_kwh" }
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Battery Power and Current",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 80.0,
+                      "label": "80 kW FSAE Limit",
+                      "color_rgb": [239, 68, 68],
+                      "unit": "kW"
+                    },
+                    {
+                      "value": 75.0,
+                      "label": "75 kW VCU Soft Limit",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "kW"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "battery.power_kw" },
+                  { "signal_id": "battery.power_rms_30s_kw" },
+                  { "signal_id": "battery.voltage_v" },
+                  { "signal_id": "battery.current_a" },
+                  { "signal_id": "battery.energy_kwh" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "AMK Overload Counters (Motor & Inverter) vs Time",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 50.0,
+                      "label": "50% VCU Derate Start",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "%"
+                    },
+                    {
+                      "value": 100.0,
+                      "label": "100% Overload Limit",
+                      "color_rgb": [239, 68, 68],
+                      "unit": "%"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "INVA_CRIT.AMK_DisplayOverloadMotor" },
+                  { "signal_id": "INVB_CRIT.AMK_DisplayOverloadMotor" },
+                  { "signal_id": "INVC_CRIT.AMK_DisplayOverloadMotor" },
+                  { "signal_id": "INVD_CRIT.AMK_DisplayOverloadMotor" },
+                  { "signal_id": "powertrain.max_overload_inv_pct" }
+                ]
+              }
             ]
           },
           {
@@ -34,95 +85,33 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Requested and Actual Torque",
+                "title": "Total & 4-Corner Torque (Nm) vs Time",
                 "x_mode": "utc_time",
-                "plot": {
-                  "stacked": false,
-                  "lanes": 2,
-                  "channels": {
-                    "INVA_SET.AMK_TorqueSetpoint": {
-                      "width": 1.5,
-                      "opacity": 1.0,
-                      "mode": "dashed",
-                      "points": false,
-                      "envelope": true,
-                      "axis": "",
-                      "lane": 0
-                    },
-                    "INVB_SET.AMK_TorqueSetpoint": {
-                      "width": 1.5,
-                      "opacity": 1.0,
-                      "mode": "dashed",
-                      "points": false,
-                      "envelope": true,
-                      "axis": "",
-                      "lane": 0
-                    },
-                    "INVC_SET.AMK_TorqueSetpoint": {
-                      "width": 1.5,
-                      "opacity": 1.0,
-                      "mode": "dashed",
-                      "points": false,
-                      "envelope": true,
-                      "axis": "",
-                      "lane": 0
-                    },
-                    "INVD_SET.AMK_TorqueSetpoint": {
-                      "width": 1.5,
-                      "opacity": 1.0,
-                      "mode": "dashed",
-                      "points": false,
-                      "envelope": true,
-                      "axis": "",
-                      "lane": 0
-                    }
-                  },
-                  "axes": {}
-                },
                 "channels": [
-                  { "signal_id": "INVA_SET.AMK_TorqueSetpoint" },
-                  { "signal_id": "INVB_SET.AMK_TorqueSetpoint" },
-                  { "signal_id": "INVC_SET.AMK_TorqueSetpoint" },
-                  { "signal_id": "INVD_SET.AMK_TorqueSetpoint" },
-                  { "signal_id": "INVA_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVB_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVC_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVD_CRIT.AMK_ActualTorque" }
+                  { "signal_id": "powertrain.total_actual_torque_nm" },
+                  { "signal_id": "powertrain.total_setpoint_torque_nm" },
+                  { "signal_id": "powertrain.torque_fl_nm" },
+                  { "signal_id": "powertrain.torque_fr_nm" },
+                  { "signal_id": "powertrain.torque_rl_nm" },
+                  { "signal_id": "powertrain.torque_rr_nm" }
                 ]
               },
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Throttle and AMK Actual Torque vs Time",
+                "title": "DC vs Mechanical Power & Efficiency vs Time",
                 "x_mode": "utc_time",
-                "plot": {
-                  "stacked": false,
-                  "lanes": 2,
-                  "channels": {
-                    "pedals.throttle": {
-                      "width": 1.5,
-                      "opacity": 1.0,
-                      "mode": "dashed",
-                      "points": false,
-                      "envelope": true,
-                      "axis": "",
-                      "lane": 0
-                    }
-                  },
-                  "axes": {}
-                },
                 "channels": [
-                  { "signal_id": "pedals.throttle" },
-                  { "signal_id": "INVA_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVB_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVC_CRIT.AMK_ActualTorque" },
-                  { "signal_id": "INVD_CRIT.AMK_ActualTorque" }
+                  { "signal_id": "battery.power_kw" },
+                  { "signal_id": "powertrain.total_mech_power_kw" },
+                  { "signal_id": "powertrain.efficiency_pct" },
+                  { "signal_id": "powertrain.heat_loss_kw" }
                 ]
               },
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Wheel / Motor Speeds",
+                "title": "Motor Shaft Speeds (RPM) vs Time",
                 "x_mode": "utc_time",
                 "channels": [
                   { "signal_id": "wheel_speeds.front_left" },
@@ -138,7 +127,7 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.5, 0.5],
+        "shares": [0.54, 0.46],
         "children": [
           {
             "type": "tabs",
@@ -147,32 +136,77 @@
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Total Battery Power vs Battery Voltage",
+                "title": "DC Power vs Mech Power (T*w)",
+                "x_signal": "powertrain.total_mech_power_kw",
+                "y_signal": "battery.power_kw",
+                "z_color_signal": "powertrain.efficiency_pct",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "show_unity_line": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Battery Current vs Total Torque",
+                "x_signal": "powertrain.total_actual_torque_nm",
+                "y_signal": "battery.current_a",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Total Power vs Battery Voltage",
                 "x_signal": "battery.voltage_v",
                 "y_signal": "battery.power_kw",
-                "z_color_signal": "battery.energy_kwh",
+                "z_color_signal": "battery.current_a",
                 "equal_aspect": false,
                 "show_g_rings": false
               },
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Motor Overload vs Actual Torque",
-                "x_signal": "INVC_CRIT.AMK_ActualTorque",
-                "y_signal": "INVC_CRIT.AMK_DisplayOverloadMotor",
-                "z_color_signal": "INVC_CRIT.AMK_DisplayOverloadInverter",
+                "title": "Pack Voltage vs Current (R_int Fit)",
+                "x_signal": "battery.current_a",
+                "y_signal": "battery.voltage_v",
+                "z_color_signal": "battery.pack_temp_c",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Throttle Commanded vs Actual Torque",
+                "x_signal": "pedals.throttle",
+                "y_signal": "powertrain.total_actual_torque_nm",
+                "z_color_signal": "vd.speed_mps",
                 "equal_aspect": false,
                 "show_g_rings": false
               },
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Inverter Overload vs Actual Torque",
-                "x_signal": "INVC_CRIT.AMK_ActualTorque",
-                "y_signal": "INVC_CRIT.AMK_DisplayOverloadInverter",
-                "z_color_signal": "INVC_CRIT.AMK_DisplayOverloadMotor",
+                "title": "Throttle Commanded vs Tractive Force (Fx)",
+                "x_signal": "pedals.throttle",
+                "y_signal": "vd.total_tractive_force_n",
+                "z_color_signal": "vd.speed_mps",
                 "equal_aspect": false,
                 "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Tractive Force vs Speed (80 kW Curve)",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.total_tractive_force_n",
+                "z_color_signal": "battery.power_kw",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "power_limit_kw": 80.0
               }
             ]
           },
@@ -182,23 +216,19 @@
             "children": [
               {
                 "type": "pane",
-                "widget": "xy_scatter",
-                "title": "AMK Actual Torque vs Speed",
-                "x_signal": "INVC_CRIT.AMK_ActualSpeed",
-                "y_signal": "INVC_CRIT.AMK_ActualTorque",
-                "z_color_signal": "battery.power_kw",
-                "equal_aspect": false,
-                "show_g_rings": false
+                "widget": "gps_plot",
+                "title": "GPS Track: Inverter DC Power",
+                "color_signal": "battery.power_kw",
+                "max_distance_meters": 500.0
               },
               {
                 "type": "pane",
-                "widget": "xy_scatter",
-                "title": "Requested vs Actual Torque",
-                "x_signal": "INVC_SET.AMK_TorqueSetpoint",
-                "y_signal": "INVC_CRIT.AMK_ActualTorque",
-                "z_color_signal": "battery.power_kw",
-                "equal_aspect": false,
-                "show_g_rings": false
+                "widget": "histogram",
+                "title": "Battery Power Distribution (kW)",
+                "signal_id": "battery.power_kw",
+                "bin_count": 30,
+                "percent_mode": true,
+                "symmetric_zero": false
               }
             ]
           }

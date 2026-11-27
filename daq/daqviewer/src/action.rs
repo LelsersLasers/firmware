@@ -79,23 +79,44 @@ impl AppAction {
                 },
             ),
             (
-                "Workspace: Powertrain — Accumulator, Torque & Motor Speeds",
+                "Workspace: Tires & Load Transfer — Fz/Fx, Wheel Speeds, Roll & Slip",
+                Self::LoadWorkspacePreset {
+                    preset_id: "tires_load_transfer".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Driver & Lap Analysis — Deltas, Distance Traces & Track Map",
+                Self::LoadWorkspacePreset {
+                    preset_id: "driver_lap_analysis".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Aerodynamics — Ride Height, Heave, Pitch & Coastdown",
+                Self::LoadWorkspacePreset {
+                    preset_id: "aero_ride_height".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Brakes, Controls & Torque Vectoring",
+                Self::LoadWorkspacePreset {
+                    preset_id: "brakes_controls_tv".to_owned(),
+                    apply_time_context: true,
+                },
+            ),
+            (
+                "Workspace: Powertrain — Accumulator, Torque, Efficiency & Overload",
                 Self::LoadWorkspacePreset {
                     preset_id: "powertrain_accumulator".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Thermals — Inverters, Motors, IGBTs & Pack",
+                "Workspace: Thermals & Cooling — IGBTs, Motors, Oil, Pack & Pumps",
                 Self::LoadWorkspacePreset {
                     preset_id: "thermals_cooling".to_owned(),
-                    apply_time_context: true,
-                },
-            ),
-            (
-                "Workspace: Aerodynamics — Heave, Roll, Pitch & Ride Height",
-                Self::LoadWorkspacePreset {
-                    preset_id: "aero_ride_height".to_owned(),
                     apply_time_context: true,
                 },
             ),
@@ -107,7 +128,7 @@ impl AppAction {
                 },
             ),
             (
-                "Workspace: Trackside Live Debug — States, Faults & CAN Bus",
+                "Workspace: Trackside Live Debug — CAN Table, States, Health & Laps",
                 Self::LoadWorkspacePreset {
                     preset_id: "trackside_live_debug".to_owned(),
                     apply_time_context: true,

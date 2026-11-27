@@ -333,6 +333,31 @@ impl Expr {
         }
     }
 
+    /// Return `true` if every required signal branch in this AST is available according to
+    /// `is_available`. Unlike [`Self::referenced_signals`], `coalesce(a, b, ...)` only requires
+    /// **at least one** branch to be satisfiable, allowing cross-generation schemas (PER26/PER27)
+    /// to resolve cleanly when only one car's signal exists.
+    pub fn is_satisfiable<F>(&self, is_available: &F) -> bool
+    where
+        F: Fn(&str) -> bool,
+    {
+        match self {
+            Self::Literal(_) => true,
+            Self::Signal(name) => is_available(name),
+            Self::Unary { operand, .. } | Self::SeriesCall { arg: operand, .. } => {
+                operand.is_satisfiable(is_available)
+            }
+            Self::Binary { left, right, .. } => {
+                left.is_satisfiable(is_available) && right.is_satisfiable(is_available)
+            }
+            Self::ResetIntegral { signal, reset_cond } => {
+                signal.is_satisfiable(is_available) && reset_cond.is_satisfiable(is_available)
+            }
+            Self::ScalarCall { args, .. } => args.iter().all(|a| a.is_satisfiable(is_available)),
+            Self::Coalesce(args) => args.iter().any(|a| a.is_satisfiable(is_available)),
+        }
+    }
+
     /// Return `true` if this AST contains any stateful time-series calculus or window function
     /// (`derivative`, `integral`, `lowpass`, `highpass`, `filtfilt_lowpass`, `rolling_mean`,
     /// `rolling_rms`, `rolling_min`, `rolling_max`, `reset_integral`).

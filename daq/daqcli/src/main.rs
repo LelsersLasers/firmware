@@ -101,6 +101,30 @@ enum Command {
         #[arg(long, default_value = "../superdbc/superdbc_per26.json")]
         superdbc: path::PathBuf,
     },
+    /// Import an external CSV (IR brake/tire pyrometer, phone IMU, dyno, or lap-sim output) into a Parquet store
+    ImportCsv {
+        /// Path to the input CSV file
+        #[arg(long)]
+        csv: path::PathBuf,
+        /// Path to the output Parquet partition store directory
+        #[arg(long)]
+        store_dir: path::PathBuf,
+        /// Signal namespace prefix (e.g. "ext_thermo" -> ext_thermo.brake_rotor_fl)
+        #[arg(long, default_value = "external")]
+        prefix: String,
+        /// Optional explicit Track Day ID (e.g. "2026-09-06"). Defaults to UTC date of first sample.
+        #[arg(long)]
+        track_day: Option<String>,
+        /// Optional time column name (defaults to auto-detect: utc_ms, time_s, time, etc.)
+        #[arg(long)]
+        time_col: Option<String>,
+        /// Time column units: auto, s, or ms
+        #[arg(long, default_value = "auto")]
+        time_unit: String,
+        /// Additive timestamp offset in milliseconds (for synchronizing relative-time logs to CAN events)
+        #[arg(long, default_value_t = 0)]
+        offset_ms: i64,
+    },
 }
 
 /// Configuration for executing a headless CLI dataset export.
@@ -247,6 +271,47 @@ fn main() -> process::ExitCode {
                 process::ExitCode::FAILURE
             }
         },
+        Command::ImportCsv {
+            csv,
+            store_dir,
+            prefix,
+            track_day,
+            time_col,
+            time_unit,
+            offset_ms,
+        } => {
+            let parsed_unit = match time_unit.trim().to_ascii_lowercase().as_str() {
+                "s" | "sec" | "seconds" => daqnative::log_parse::csv_import::CsvTimeUnit::Seconds,
+                "ms" | "millis" | "milliseconds" => {
+                    daqnative::log_parse::csv_import::CsvTimeUnit::Milliseconds
+                }
+                _ => daqnative::log_parse::csv_import::CsvTimeUnit::Auto,
+            };
+            let cfg = daqnative::log_parse::csv_import::CsvImportConfig {
+                csv_path: csv,
+                store_dir: store_dir.clone(),
+                track_day_id: track_day,
+                prefix,
+                time_col,
+                time_unit: parsed_unit,
+                offset_ms,
+            };
+            match daqnative::log_parse::csv_import::import_external_csv_to_store(&cfg) {
+                Ok(summary) => {
+                    log::info!(
+                        "External CSV import complete: {} partitions written ({} skipped existing) -> {}",
+                        summary.partitions_written,
+                        summary.partitions_skipped_existing,
+                        store_dir.display()
+                    );
+                    process::ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    log::error!("External CSV import failed: {err}");
+                    process::ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 

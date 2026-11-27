@@ -308,6 +308,43 @@ impl FormulaEngine {
         Ok((ordered_derived, leaf_raw_ids.into_iter().collect()))
     }
 
+    /// Return `true` if every required raw signal branch of `expr` (recursing through derived
+    /// dependencies and treating `coalesce(...)` as OR and `param.*` as always available) is
+    /// satisfied by `is_raw_available`.
+    pub fn is_expr_satisfiable<F>(&self, expr: &Expr, is_raw_available: &F) -> bool
+    where
+        F: Fn(&str) -> bool,
+    {
+        let visiting = std::cell::RefCell::new(BTreeSet::<String>::new());
+        self.is_expr_satisfiable_inner(expr, is_raw_available, &visiting)
+    }
+
+    fn is_expr_satisfiable_inner<F>(
+        &self,
+        expr: &Expr,
+        is_raw_available: &F,
+        visiting: &std::cell::RefCell<BTreeSet<String>>,
+    ) -> bool
+    where
+        F: Fn(&str) -> bool,
+    {
+        expr.is_satisfiable(&|ref_id| {
+            if is_param_ref(ref_id) {
+                return true;
+            }
+            if let Some(compiled) = self.get(ref_id) {
+                if !visiting.borrow_mut().insert(compiled.def.id.clone()) {
+                    return false;
+                }
+                let ok = self.is_expr_satisfiable_inner(&compiled.ast, is_raw_available, visiting);
+                visiting.borrow_mut().remove(&compiled.def.id);
+                ok
+            } else {
+                is_raw_available(ref_id)
+            }
+        })
+    }
+
     /// Return `true` if `expr` or any derived channel in its execution plan uses a stateful
     /// time-series calculus/window function (`integral`, `derivative`, `lowpass`, `rolling_mean`).
     pub fn plan_contains_series_fn(&self, expr: &Expr) -> bool {
@@ -1092,5 +1129,23 @@ mod tests {
             (eff_val - 82.1).abs() < 0.2,
             "expected ~82.1% efficiency, got {eff_val}"
         );
+    }
+
+    #[test]
+    fn is_expr_satisfiable_treats_coalesce_as_or_and_params_as_available() {
+        let engine = FormulaEngine::with_builtin_config();
+        let battery_pwr = &engine.get("battery.power_kw").unwrap().ast;
+        // Only PER26 pack_stats signals present (none of PER27 pack_analog / e_meter)
+        let per26_only = |sig: &str| {
+            matches!(
+                sig,
+                "pack_stats.pack_voltage" | "pack_stats.pack_current"
+            )
+        };
+        assert!(engine.is_expr_satisfiable(battery_pwr, &per26_only));
+
+        // Missing current -> not satisfiable
+        let voltage_only = |sig: &str| sig == "pack_stats.pack_voltage";
+        assert!(!engine.is_expr_satisfiable(battery_pwr, &voltage_only));
     }
 }

@@ -1,0 +1,223 @@
+{
+  "id": "tires_load_transfer",
+  "schema_version": 1,
+  "name": "Tires & Load Transfer — Fz/Fx, Wheel Speeds, Roll & Slip",
+  "description": "Tire reverse-engineering and load-transfer validation workspace: Fz vs Fx and Fz vs Wheel Speed per tire, Longitudinal LT (m*Ax*h/WB) vs Shockpot F/R Delta, Chassis Roll Gradient vs Ay, and 4-corner wheel slip & slip angles.",
+  "custom_formulas": [],
+  "layout": {
+    "type": "linear",
+    "dir": "horizontal",
+    "shares": [0.56, 0.44],
+    "children": [
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.5, 0.5],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Fx — Front Left",
+                "x_signal": "vd.fz_fl_n",
+                "y_signal": "vd.fx_fl_n",
+                "z_color_signal": "vd.slip_ratio_fl_pct",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Fx — Front Right",
+                "x_signal": "vd.fz_fr_n",
+                "y_signal": "vd.fx_fr_n",
+                "z_color_signal": "vd.slip_ratio_fr_pct",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Fx — Rear Left",
+                "x_signal": "vd.fz_rl_n",
+                "y_signal": "vd.fx_rl_n",
+                "z_color_signal": "vd.slip_ratio_rl_pct",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Fx — Rear Right",
+                "x_signal": "vd.fz_rr_n",
+                "y_signal": "vd.fx_rr_n",
+                "z_color_signal": "vd.slip_ratio_rr_pct",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Wheel Speed — FL",
+                "x_signal": "vd.fz_fl_n",
+                "y_signal": "vd.wheel_speed_fl_mps",
+                "z_color_signal": "vd.slip_vel_fl_mps",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Wheel Speed — FR",
+                "x_signal": "vd.fz_fr_n",
+                "y_signal": "vd.wheel_speed_fr_mps",
+                "z_color_signal": "vd.slip_vel_fr_mps",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Wheel Speed — RL",
+                "x_signal": "vd.fz_rl_n",
+                "y_signal": "vd.wheel_speed_rl_mps",
+                "z_color_signal": "vd.slip_vel_rl_mps",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fz vs Wheel Speed — RR",
+                "x_signal": "vd.fz_rr_n",
+                "y_signal": "vd.wheel_speed_rr_mps",
+                "z_color_signal": "vd.slip_vel_rr_mps",
+                "equal_aspect": false,
+                "show_g_rings": false
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Long LT (m*Ax*h/WB) vs Shockpot F/R Delta",
+                "x_signal": "vd.long_load_transfer_n",
+                "y_signal": "vd.pitch_shockpot_delta_mm",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Chassis Roll vs Ay (Roll Gradient)",
+                "x_signal": "vd.ay_filt_g",
+                "y_signal": "vd.chassis_roll_deg",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fy/Fz (Mu Lat) vs Velocity",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.mu_lat_total",
+                "z_color_signal": "vd.ay_filt_g",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Steering Angle vs Fz (FL)",
+                "x_signal": "vd.fz_fl_n",
+                "y_signal": "LWS_Standard.LWS_ANGLE",
+                "z_color_signal": "vd.ay_filt_g",
+                "equal_aspect": false,
+                "show_g_rings": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.5, 0.5],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "4-Corner Vertical Tire Loads (Fz) vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.fz_fl_n" },
+                  { "signal_id": "vd.fz_fr_n" },
+                  { "signal_id": "vd.fz_rl_n" },
+                  { "signal_id": "vd.fz_rr_n" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "4-Corner Wheel Slip Velocity vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.slip_vel_fl_mps" },
+                  { "signal_id": "vd.slip_vel_fr_mps" },
+                  { "signal_id": "vd.slip_vel_rl_mps" },
+                  { "signal_id": "vd.slip_vel_rr_mps" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Tire Slip Angles & Understeer vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.slip_angle_front_deg" },
+                  { "signal_id": "vd.slip_angle_rear_deg" },
+                  { "signal_id": "vd.chassis_beta_deg" },
+                  { "signal_id": "vd.understeer_deg" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Ride Heave, Pitch & Roll vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.front_heave_mm" },
+                  { "signal_id": "vd.rear_heave_mm" },
+                  { "signal_id": "vd.chassis_roll_deg" },
+                  { "signal_id": "vd.pitch_angle_deg" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
