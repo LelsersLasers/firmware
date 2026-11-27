@@ -670,6 +670,10 @@ fn show_widgets_tab(
                 widget_constructor::WidgetConstructor::Histogram,
             ),
             (
+                "Lap & Stint Summary",
+                widget_constructor::WidgetConstructor::LapSummary,
+            ),
+            (
                 "State & Fault Lanes",
                 widget_constructor::WidgetConstructor::StateLane,
             ),

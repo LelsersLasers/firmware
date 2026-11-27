@@ -5,6 +5,7 @@ pub mod export_modal;
 pub mod gps_plot;
 pub mod histogram;
 pub mod jitter;
+pub mod lap_summary;
 pub mod message_picker;
 pub mod scope;
 mod scope_icons;

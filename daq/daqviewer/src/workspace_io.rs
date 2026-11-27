@@ -242,6 +242,14 @@ pub enum PaneSpec {
         #[serde(default, skip_serializing_if = "is_false")]
         symmetric_zero: bool,
     },
+    LapSummary {
+        #[serde(default)]
+        title: String,
+        #[serde(default = "default_true")]
+        custom_title: bool,
+        #[serde(default)]
+        filter_mode: ui::lap_summary::LapFilterMode,
+    },
     #[serde(alias = "gps_map")]
     GpsPlot {
         #[serde(default)]
@@ -869,6 +877,11 @@ fn capture_widget_spec(widget: &widgets::Widget) -> PaneSpec {
             damper_split_mms: hist.damper_split_mms,
             symmetric_zero: hist.symmetric_zero,
         },
+        widgets::Widget::LapSummary(lap) => PaneSpec::LapSummary {
+            title: lap.title.clone(),
+            custom_title: lap.is_custom_title(),
+            filter_mode: lap.filter_mode,
+        },
         widgets::Widget::GpsPlot(gps) => {
             let color_signal = gps.overlay_signal().map(|(sig, _)| sig.clone());
             PaneSpec::GpsPlot {
@@ -1270,6 +1283,16 @@ fn instantiate_pane_spec_with_reuse(
             );
             w.set_custom_title(*custom_title && !title.is_empty());
             Some(widgets::Widget::Histogram(w))
+        }
+        PaneSpec::LapSummary {
+            title,
+            custom_title,
+            filter_mode,
+        } => {
+            let id = widget_ids.next(widget_constructor::WidgetKind::LapSummary);
+            let mut w = ui::lap_summary::LapSummary::new_configured(id, title, *filter_mode);
+            w.set_custom_title(*custom_title && !title.is_empty());
+            Some(widgets::Widget::LapSummary(w))
         }
         PaneSpec::GpsPlot {
             title,

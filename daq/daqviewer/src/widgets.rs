@@ -23,6 +23,7 @@ pub enum Widget {
     StateLane(ui::state_lane::StateLane),
     XYScatter(ui::xy_scatter::XYScatter),
     Histogram(ui::histogram::Histogram),
+    LapSummary(ui::lap_summary::LapSummary),
     BusLoad(ui::bus_load::BusLoad),
     GpsPlot(ui::gps_plot::GpsPlot),
     Jitter(ui::jitter::Jitter),
@@ -47,6 +48,7 @@ impl Widget {
             Widget::StateLane(w) => &w.title,
             Widget::XYScatter(w) => &w.title,
             Widget::Histogram(w) => &w.title,
+            Widget::LapSummary(w) => &w.title,
             Widget::BusLoad(w) => &w.title,
             Widget::GpsPlot(w) => &w.title,
             Widget::Jitter(w) => &w.title,
@@ -63,6 +65,7 @@ impl Widget {
             Widget::StateLane(w) => w.set_title(new_title),
             Widget::XYScatter(w) => w.set_title(new_title),
             Widget::Histogram(w) => w.set_title(new_title),
+            Widget::LapSummary(w) => w.set_title(new_title),
             Widget::BusLoad(w) => w.title = new_title,
             Widget::GpsPlot(w) => w.set_title(new_title),
             Widget::Jitter(w) => w.title = new_title,
@@ -77,6 +80,7 @@ impl Widget {
             Widget::StateLane(w) => w.is_custom_title(),
             Widget::XYScatter(w) => w.is_custom_title(),
             Widget::Histogram(w) => w.is_custom_title(),
+            Widget::LapSummary(w) => w.is_custom_title(),
             Widget::GpsPlot(w) => w.is_custom_title(),
             _ => false,
         }
@@ -88,6 +92,7 @@ impl Widget {
             Widget::StateLane(w) => w.reset_auto_title(),
             Widget::XYScatter(w) => w.reset_auto_title(),
             Widget::Histogram(w) => w.reset_auto_title(),
+            Widget::LapSummary(w) => w.reset_auto_title(),
             Widget::GpsPlot(w) => w.reset_auto_title(),
             _ => {}
         }
@@ -101,6 +106,7 @@ impl Widget {
             Widget::StateLane(_) => widget_constructor::WidgetKind::StateLane,
             Widget::XYScatter(_) => widget_constructor::WidgetKind::XYScatter,
             Widget::Histogram(_) => widget_constructor::WidgetKind::Histogram,
+            Widget::LapSummary(_) => widget_constructor::WidgetKind::LapSummary,
             Widget::BusLoad(_) => widget_constructor::WidgetKind::BusLoad,
             Widget::GpsPlot(_) => widget_constructor::WidgetKind::GpsPlot,
             Widget::Jitter(_) => widget_constructor::WidgetKind::Jitter,
@@ -120,6 +126,7 @@ impl Widget {
                 | Widget::StateLane(_)
                 | Widget::XYScatter(_)
                 | Widget::Histogram(_)
+                | Widget::LapSummary(_)
                 | Widget::GpsPlot(_)
                 | Widget::BusLoad(_)
                 | Widget::Jitter(_)
@@ -139,6 +146,7 @@ impl Widget {
             Widget::StateLane(w) => w.show(ui, context.view),
             Widget::XYScatter(w) => w.show(ui, context.view),
             Widget::Histogram(w) => w.show(ui, context.view),
+            Widget::LapSummary(w) => w.show(ui, context.view, context.action_queue),
             Widget::BusLoad(w) => w.show(ui, context.bus_load, context.view),
             Widget::GpsPlot(w) => w.show(ui, context.view, context.action_queue),
             Widget::Jitter(w) => w.show(ui, context.view),

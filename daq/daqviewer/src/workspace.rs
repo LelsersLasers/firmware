@@ -129,6 +129,10 @@ fn show_workspace_tabs_bar(
                                 widget_constructor::WidgetConstructor::Histogram,
                             ),
                             (
+                                "Lap & Stint Summary",
+                                widget_constructor::WidgetConstructor::LapSummary,
+                            ),
+                            (
                                 "State & Fault Lanes",
                                 widget_constructor::WidgetConstructor::StateLane,
                             ),

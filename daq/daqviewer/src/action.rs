@@ -53,6 +53,13 @@ pub enum AppAction {
     DetectLaps {
         gate: Option<daqcore::analysis::StartFinishGate>,
     },
+    FocusAnnotation {
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+        toggle_compare: bool,
+    },
+    ClearComparisonSelection,
     Undo,
     Redo,
 }
@@ -152,6 +159,10 @@ impl AppAction {
             (
                 "Preset: Speed Distribution Histogram",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetSpeedHistogram),
+            ),
+            (
+                "Spawn Lap & Stint Summary Table",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::LapSummary),
             ),
             (
                 "Spawn GPS Plot",
