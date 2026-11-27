@@ -175,7 +175,7 @@ pub fn infer_start_finish_gate(
         let (de, dn) = project_to_local_en(lat1, lon1, lat0, lon0);
         let dist = de.hypot(dn);
         let speed = dist / (dt_ms as f64 / 1000.0);
-        if speed >= 4.0 && speed <= 65.0 {
+        if (4.0..=65.0).contains(&speed) {
             return StartFinishGate::from_center_and_heading(lat0, lon0, de, dn, half_width_m);
         }
         if speed <= 65.0
@@ -233,7 +233,7 @@ pub fn detect_laps_from_gps(
         let p0 = local_pts[i - 1];
         let p1 = local_pts[i];
         let step_dist = (p1.0 - p0.0).hypot(p1.1 - p0.1);
-        if step_dist > 60.0 || step_dist < 1e-4 {
+        if !(1e-4..=60.0).contains(&step_dist) {
             continue;
         }
         if let Some([fe, fn_]) = gate.forward_en {
@@ -478,10 +478,7 @@ fn series_max_finite(series: Option<&SignalSeries>, range: RangeInclusive<i64>) 
 }
 
 /// Compute comprehensive lap/stint metrics across `range`.
-pub fn compute_run_metrics(
-    range: RangeInclusive<i64>,
-    inputs: &RunMetricInputs<'_>,
-) -> RunMetrics {
+pub fn compute_run_metrics(range: RangeInclusive<i64>, inputs: &RunMetricInputs<'_>) -> RunMetrics {
     let start_ms = *range.start();
     let end_ms = *range.end();
     let duration_s = (end_ms.saturating_sub(start_ms) as f64 / 1000.0).max(0.0);
@@ -598,8 +595,7 @@ pub fn compute_run_metrics(
             let mut n_brake = 0usize;
             let mut n_coast = 0usize;
             let mut n_overlap = 0usize;
-            for i in 0..ts.len() {
-                let t = t_vals[i];
+            for (i, &t) in t_vals.iter().enumerate().take(ts.len()) {
                 if !t.is_finite() {
                     continue;
                 }
@@ -701,7 +697,11 @@ mod tests {
 
         let gate = infer_start_finish_gate(&gps_pts, 15.0).expect("infer gate");
         let laps = detect_laps_from_gps(&gps_pts, gate, LapDetectionConfig::default());
-        assert_eq!(laps.len(), 2, "expected 2 complete laps after first gate crossing, got {laps:?}");
+        assert_eq!(
+            laps.len(),
+            2,
+            "expected 2 complete laps after first gate crossing, got {laps:?}"
+        );
         assert!((laps[0].duration_s - 18.0).abs() < 0.6 || (laps[0].duration_s - 20.0).abs() < 0.6);
         assert!((laps[0].distance_m - std::f64::consts::TAU * radius_m).abs() < 5.0);
 

@@ -121,8 +121,6 @@ fn parse_timestamp_ms(raw: &str, unit: CsvTimeUnit, offset_ms: i64) -> Option<i6
         CsvTimeUnit::Auto => {
             if val.abs() >= 1.0e11 {
                 val.round() as i64
-            } else if val.abs() >= 1.0e9 {
-                (val * 1000.0).round() as i64
             } else {
                 (val * 1000.0).round() as i64
             }
@@ -141,10 +139,11 @@ fn detect_time_col_index(headers: &[String], requested: Option<&str>) -> Option<
             return Some(idx);
         }
         let (req_clean, _) = parse_header_name_and_unit(req_trim);
-        if let Some(idx) = headers
-            .iter()
-            .position(|h| parse_header_name_and_unit(h).0.eq_ignore_ascii_case(&req_clean))
-        {
+        if let Some(idx) = headers.iter().position(|h| {
+            parse_header_name_and_unit(h)
+                .0
+                .eq_ignore_ascii_case(&req_clean)
+        }) {
             return Some(idx);
         }
         return None;
@@ -173,7 +172,9 @@ fn detect_time_col_index(headers: &[String], requested: Option<&str>) -> Option<
 
 /// Import a generic external CSV file into `<store_dir>/partitions/` as a standard
 /// multi-resolution Parquet partition pyramid and register it in the store's SQLite `Registry`.
-pub fn import_external_csv_to_store(config: &CsvImportConfig) -> Result<ImportSummary, ImportError> {
+pub fn import_external_csv_to_store(
+    config: &CsvImportConfig,
+) -> Result<ImportSummary, ImportError> {
     let raw_text = fs::read_to_string(&config.csv_path)?;
     let mut lines = raw_text
         .lines()
@@ -181,18 +182,22 @@ pub fn import_external_csv_to_store(config: &CsvImportConfig) -> Result<ImportSu
         .filter(|l| !l.is_empty() && !l.starts_with('#'));
 
     let header_line = lines.next().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "CSV file is empty or has no header")
-    })?;
-    let headers = split_csv_line(header_line);
-    let time_idx = detect_time_col_index(&headers, config.time_col.as_deref()).ok_or_else(|| {
         io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "Time column {:?} not found in CSV headers {:?}",
-                config.time_col, headers
-            ),
+            io::ErrorKind::InvalidData,
+            "CSV file is empty or has no header",
         )
     })?;
+    let headers = split_csv_line(header_line);
+    let time_idx =
+        detect_time_col_index(&headers, config.time_col.as_deref()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Time column {:?} not found in CSV headers {:?}",
+                    config.time_col, headers
+                ),
+            )
+        })?;
 
     let (clean_prefix, _) = parse_header_name_and_unit(&config.prefix);
     let prefix = if clean_prefix.is_empty() {
@@ -341,10 +346,8 @@ mod tests {
 
     #[test]
     fn imports_external_thermocouple_csv_and_queries_back_through_router() {
-        let tmp = std::env::temp_dir().join(format!(
-            "daq_csv_import_test_{}",
-            uuid::Uuid::new_v4()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("daq_csv_import_test_{}", uuid::Uuid::new_v4()));
         let store_dir = tmp.join("store");
         fs::create_dir_all(&store_dir).expect("create temp store");
         let csv_path = tmp.join("brake_thermo.csv");

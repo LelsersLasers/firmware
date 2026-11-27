@@ -2743,7 +2743,8 @@ pub fn show_annotation_editor_modal(
                                         .desired_width(140.0)
                                         .hint_text("Skidpad / AutoX / Accel / Coastdown"),
                                 );
-                                for preset in ["Skidpad", "AutoX", "Accel", "Endurance", "Coastdown"]
+                                for preset in
+                                    ["Skidpad", "AutoX", "Accel", "Endurance", "Coastdown"]
                                 {
                                     if ui.small_button(preset).clicked() {
                                         draft.test_type = preset.to_owned();

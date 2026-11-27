@@ -318,7 +318,9 @@ impl GpsPlot {
             } else {
                 let med_lat = median_f64(gps_points.iter().map(|&(_, lat, _)| lat).collect());
                 let med_lon = median_f64(gps_points.iter().map(|&(_, _, lon)| lon).collect());
-                med_lat.zip(med_lon).map(|(lat, lon)| walkers::lon_lat(lon, lat))
+                med_lat
+                    .zip(med_lon)
+                    .map(|(lat, lon)| walkers::lon_lat(lon, lat))
             };
 
             let stride = gps_points.len().div_ceil(MAX_TRAIL_POINTS).max(1);
@@ -395,14 +397,8 @@ impl GpsPlot {
         let cursor_ms = view.active_cursor_utc_ms();
 
         let (playhead_fix, playhead_distance_m) =
-            find_gps_and_distance_at_or_before(gps_points, gps_distances_m, setpoint_ms).unwrap_or_else(
-                || {
-                    (
-                        gps_points.last().copied(),
-                        gps_distances_m.last().copied(),
-                    )
-                },
-            );
+            find_gps_and_distance_at_or_before(gps_points, gps_distances_m, setpoint_ms)
+                .unwrap_or_else(|| (gps_points.last().copied(), gps_distances_m.last().copied()));
         let hover_fix = hover_dist_m
             .and_then(|d| find_gps_at_distance(gps_points, gps_distances_m, d))
             .or_else(|| hover_ms.and_then(|h_ms| find_gps_at_or_before(gps_points, h_ms)));
@@ -607,7 +603,8 @@ impl GpsPlot {
             track_center.or_else(|| playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)))
         }
         .unwrap_or_else(|| walkers::lon_lat(DEFAULT_CENTER_LON, DEFAULT_CENTER_LAT));
-        if (playhead_fix.is_some() || track_center.is_some()) && self.map_memory.detached().is_none()
+        if (playhead_fix.is_some() || track_center.is_some())
+            && self.map_memory.detached().is_none()
         {
             self.map_memory.center_at(center_pos);
         }
@@ -847,6 +844,7 @@ fn find_gps_at_or_before(points: &[(i64, f64, f64)], target_ms: i64) -> Option<(
     Some(points[idx])
 }
 
+#[allow(clippy::type_complexity)]
 fn find_gps_and_distance_at_or_before(
     points: &[(i64, f64, f64)],
     distances_m: &[f64],
@@ -1076,8 +1074,7 @@ impl walkers::Plugin for CarTrajectoryPlugin {
             {
                 let label = format!("{d_m:.0} m");
                 let font = eframe::egui::FontId::monospace(10.0);
-                let galley =
-                    painter.layout_no_wrap(label, font, eframe::egui::Color32::WHITE);
+                let galley = painter.layout_no_wrap(label, font, eframe::egui::Color32::WHITE);
                 let pad = eframe::egui::vec2(4.0, 2.0);
                 let pill_rect = eframe::egui::Rect::from_min_size(
                     eframe::egui::pos2(
@@ -1093,11 +1090,7 @@ impl walkers::Plugin for CarTrajectoryPlugin {
                     eframe::egui::Stroke::new(1.0_f32, theme.playhead_color()),
                     eframe::egui::StrokeKind::Inside,
                 );
-                painter.galley(
-                    pill_rect.min + pad,
-                    galley,
-                    eframe::egui::Color32::WHITE,
-                );
+                painter.galley(pill_rect.min + pad, galley, eframe::egui::Color32::WHITE);
             }
         }
 

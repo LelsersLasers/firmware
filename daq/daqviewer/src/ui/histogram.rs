@@ -108,11 +108,7 @@ impl Histogram {
         }
     }
 
-    pub fn preset_damper_velocity(
-        instance_num: usize,
-        signal_id: &str,
-        short_label: &str,
-    ) -> Self {
+    pub fn preset_damper_velocity(instance_num: usize, signal_id: &str, short_label: &str) -> Self {
         Self::new_configured(
             instance_num,
             format!("Histogram: {short_label} #{instance_num}"),
@@ -263,8 +259,11 @@ impl Histogram {
                         (ann_end - ann.start_utc_ms).max(1),
                         width_px,
                     );
-                    let series =
-                        view.query_signal_range(&self.signal_id, ann.start_utc_ms..=ann_end, ann_res);
+                    let series = view.query_signal_range(
+                        &self.signal_id,
+                        ann.start_utc_ms..=ann_end,
+                        ann_res,
+                    );
                     let vals = extract_finite_values(&series);
                     for &v in &vals {
                         global_min = global_min.min(v);
@@ -408,11 +407,7 @@ impl Histogram {
                         ui.horizontal(|ui| {
                             ui.label("HS/LS Split (mm/s):");
                             if ui
-                                .add(
-                                    egui::DragValue::new(thresh)
-                                        .range(5.0..=500.0)
-                                        .speed(2.0),
-                                )
+                                .add(egui::DragValue::new(thresh).range(5.0..=500.0).speed(2.0))
                                 .changed()
                             {
                                 self.cached_data = None;
@@ -562,7 +557,8 @@ impl Histogram {
                             .collect();
                         plot_ui.bar_chart(egui_plot::BarChart::new(name.clone(), bars));
                     } else {
-                        let mut outline: Vec<[f64; 2]> = Vec::with_capacity(comp.bins.len() * 2 + 2);
+                        let mut outline: Vec<[f64; 2]> =
+                            Vec::with_capacity(comp.bins.len() * 2 + 2);
                         for b in &comp.bins {
                             let y = if self.percent_mode {
                                 b.pct
@@ -573,9 +569,12 @@ impl Histogram {
                             outline.push([b.hi, y]);
                         }
                         plot_ui.line(
-                            egui_plot::Line::new(name.clone(), egui_plot::PlotPoints::from(outline))
-                                .color(*color)
-                                .width(2.0_f32),
+                            egui_plot::Line::new(
+                                name.clone(),
+                                egui_plot::PlotPoints::from(outline),
+                            )
+                            .color(*color)
+                            .width(2.0_f32),
                         );
                     }
                 }
@@ -711,7 +710,8 @@ pub fn compute_histogram(
                 hs_bump_pct: 100.0 * (hs_bump as f64) / n_f,
                 total_rebound_pct: 100.0 * (total_reb as f64) / n_f,
                 total_bump_pct: 100.0 * (total_bump as f64) / n_f,
-                bump_to_rebound_ratio: (total_reb > 0).then(|| (total_bump as f64) / (total_reb as f64)),
+                bump_to_rebound_ratio: (total_reb > 0)
+                    .then(|| (total_bump as f64) / (total_reb as f64)),
             }
         });
 

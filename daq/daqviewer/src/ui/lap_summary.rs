@@ -424,7 +424,9 @@ impl LapSummary {
                         && (r.category.eq_ignore_ascii_case("lap") || r.metrics.distance_m >= 100.0)
                 })
                 .collect();
-            let has_laps = ranked.iter().any(|r| r.category.eq_ignore_ascii_case("lap"));
+            let has_laps = ranked
+                .iter()
+                .any(|r| r.category.eq_ignore_ascii_case("lap"));
             if has_laps {
                 ranked.retain(|r| r.category.eq_ignore_ascii_case("lap"));
                 // Ignore abbreviated partial crossings (< 70% median distance) when picking Best 2
@@ -462,7 +464,10 @@ impl LapSummary {
         if self.filter_mode == LapFilterMode::LapsOnly && cached.rows.is_empty() {
             let msg = if gps_loading_for_stint {
                 if let Some(s) = &active_stint {
-                    format!("Loading GPS fixes to auto-detect individual laps in {}...", s.name)
+                    format!(
+                        "Loading GPS fixes to auto-detect individual laps in {}...",
+                        s.name
+                    )
                 } else {
                     "Loading GPS fixes to detect laps...".to_owned()
                 }
@@ -546,12 +551,11 @@ impl LapSummary {
                 SortColumn::Chronological => ra.start_utc_ms.cmp(&rb.start_utc_ms),
                 SortColumn::Duration => ra.metrics.duration_s.total_cmp(&rb.metrics.duration_s),
                 SortColumn::Distance => ra.metrics.distance_m.total_cmp(&rb.metrics.distance_m),
-                SortColumn::NetEnergy => {
-                    ra.metrics.net_energy_wh.total_cmp(&rb.metrics.net_energy_wh)
-                }
-                SortColumn::RmsPower => {
-                    ra.metrics.rms_power_kw.total_cmp(&rb.metrics.rms_power_kw)
-                }
+                SortColumn::NetEnergy => ra
+                    .metrics
+                    .net_energy_wh
+                    .total_cmp(&rb.metrics.net_energy_wh),
+                SortColumn::RmsPower => ra.metrics.rms_power_kw.total_cmp(&rb.metrics.rms_power_kw),
                 SortColumn::MaxLatG => ra.metrics.max_lat_g.total_cmp(&rb.metrics.max_lat_g),
                 SortColumn::CoastingPct => {
                     ra.metrics.coasting_pct.total_cmp(&rb.metrics.coasting_pct)
@@ -1013,7 +1017,8 @@ impl LapSummary {
                     auto_compare_best_two: true,
                 });
             }
-        } else if let Some((annotation_id, start_utc_ms, end_utc_ms, toggle_compare)) = clicked_row {
+        } else if let Some((annotation_id, start_utc_ms, end_utc_ms, toggle_compare)) = clicked_row
+        {
             action_queue.push(action::AppAction::FocusAnnotation {
                 annotation_id,
                 start_utc_ms,

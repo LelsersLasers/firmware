@@ -1148,7 +1148,13 @@ fn eval_highpass(
     values
         .iter()
         .zip(lp)
-        .map(|(&x, l)| if x.is_finite() && l.is_finite() { x - l } else { f64::NAN })
+        .map(|(&x, l)| {
+            if x.is_finite() && l.is_finite() {
+                x - l
+            } else {
+                f64::NAN
+            }
+        })
         .collect()
 }
 

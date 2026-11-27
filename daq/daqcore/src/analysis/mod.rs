@@ -742,10 +742,15 @@ mod tests {
             values: vec![1.0, -0.5],
         };
         let out = engine
-            .evaluate_channel_with("vd.test_force_n", &TargetGrid::Union, Resolution::FullRes, |id| {
-                assert_eq!(id, "IMU_acceleration.X_axis");
-                ax.clone()
-            })
+            .evaluate_channel_with(
+                "vd.test_force_n",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                |id| {
+                    assert_eq!(id, "IMU_acceleration.X_axis");
+                    ax.clone()
+                },
+            )
             .unwrap();
         let SignalSeries::Exact { values, .. } = out else {
             panic!("expected exact series");
@@ -755,9 +760,12 @@ mod tests {
 
         assert!(engine.set_vehicle_param("param.mass_kg", 300.0));
         let out2 = engine
-            .evaluate_channel_with("vd.test_force_n", &TargetGrid::Union, Resolution::FullRes, |_| {
-                ax.clone()
-            })
+            .evaluate_channel_with(
+                "vd.test_force_n",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                |_| ax.clone(),
+            )
             .unwrap();
         let SignalSeries::Exact { values: v2, .. } = out2 else {
             panic!("expected exact series");
@@ -1132,22 +1140,44 @@ mod tests {
             "Fz sum {fz_sum} != expected {expected_fz}"
         );
         // Under +0.5g forward accel, rear axle gains load relative to front, and under +0.8g left turn, right tires gain load.
-        assert!(fz[2] + fz[3] > fz[0] + fz[1], "rear axle must gain load under forward accel");
-        assert!(fz[1] > fz[0] && fz[3] > fz[2], "outside right tires must gain load on +Ay left turn");
+        assert!(
+            fz[2] + fz[3] > fz[0] + fz[1],
+            "rear axle must gain load under forward accel"
+        );
+        assert!(
+            fz[1] > fz[0] && fz[3] > fz[2],
+            "outside right tires must gain load on +Ay left turn"
+        );
 
         // Verify shockpot motion ratio & bump sign: 10.5 mm shock compression / 1.05 MR = +10.0 mm wheel bump -> ride height drops 10 mm.
         let (_, heave_f) = engine
-            .evaluate_channel_with("vd.front_heave_mm", &TargetGrid::Union, Resolution::FullRes, fetch)
+            .evaluate_channel_with(
+                "vd.front_heave_mm",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                fetch,
+            )
             .unwrap()
             .latest_at_or_before(200)
             .unwrap();
-        assert!((heave_f - 10.0).abs() < 1e-6, "expected +10.0 mm bump heave, got {heave_f}");
+        assert!(
+            (heave_f - 10.0).abs() < 1e-6,
+            "expected +10.0 mm bump heave, got {heave_f}"
+        );
         let (_, rh_f) = engine
-            .evaluate_channel_with("vd.front_ride_height_mm", &TargetGrid::Union, Resolution::FullRes, fetch)
+            .evaluate_channel_with(
+                "vd.front_ride_height_mm",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                fetch,
+            )
             .unwrap()
             .latest_at_or_before(200)
             .unwrap();
-        assert!((rh_f - 25.0).abs() < 1e-6, "expected 25.0 mm dynamic ride height, got {rh_f}");
+        assert!(
+            (rh_f - 25.0).abs() < 1e-6,
+            "expected 25.0 mm dynamic ride height, got {rh_f}"
+        );
 
         // Verify ideal tractive force uses exact T * GR / R without guessed drivetrain_eff.
         let (_, fx_fl) = engine
@@ -1156,7 +1186,10 @@ mod tests {
             .latest_at_or_before(200)
             .unwrap();
         let expected_fx = 9.8 * 12.51 / 0.2032;
-        assert!((fx_fl - expected_fx).abs() < 1e-3, "expected {expected_fx} N, got {fx_fl}");
+        assert!(
+            (fx_fl - expected_fx).abs() < 1e-3,
+            "expected {expected_fx} N, got {fx_fl}"
+        );
 
         let eff = engine
             .evaluate_channel_with(
@@ -1179,12 +1212,8 @@ mod tests {
         let engine = FormulaEngine::with_builtin_config();
         let battery_pwr = &engine.get("battery.power_kw").unwrap().ast;
         // Only PER26 pack_stats signals present (none of PER27 pack_analog / e_meter)
-        let per26_only = |sig: &str| {
-            matches!(
-                sig,
-                "pack_stats.pack_voltage" | "pack_stats.pack_current"
-            )
-        };
+        let per26_only =
+            |sig: &str| matches!(sig, "pack_stats.pack_voltage" | "pack_stats.pack_current");
         assert!(engine.is_expr_satisfiable(battery_pwr, &per26_only));
 
         // Missing current -> not satisfiable

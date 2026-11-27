@@ -187,29 +187,29 @@ impl Scope {
         let max_x = cached.max_x_bound;
         let to_x = |time: i64| match x_mode {
             ScopeXAxisMode::TrackDistance => {
-                if is_comparison {
-                    if let Some((_, _, timestamps, distances)) = cached
+                if is_comparison
+                    && let Some((_, _, timestamps, distances)) = cached
                         .comparison_distance_lookups
                         .iter()
                         .find(|(s, e, ts, _)| !ts.is_empty() && time >= *s && time <= *e)
-                    {
-                        return interpolate_distance_at_ms(timestamps, distances, time);
-                    }
+                {
+                    return interpolate_distance_at_ms(timestamps, distances, time);
                 }
-                cached.primary_distance_lookup.as_ref().and_then(
-                    |(_, timestamps, distances)| {
+                cached
+                    .primary_distance_lookup
+                    .as_ref()
+                    .and_then(|(_, timestamps, distances)| {
                         interpolate_distance_at_ms(timestamps, distances, time)
-                    },
-                )
+                    })
             }
             _ => {
-                if is_comparison {
-                    if let Some(ann) = comparison.iter().find(|ann| {
+                if is_comparison
+                    && let Some(ann) = comparison.iter().find(|ann| {
                         let end = ann.end_utc_ms.unwrap_or(ann.start_utc_ms + 30_000);
                         time >= ann.start_utc_ms && time <= end
-                    }) {
-                        return Some((time - ann.start_utc_ms) as f64 / 1000.0);
-                    }
+                    })
+                {
+                    return Some((time - ann.start_utc_ms) as f64 / 1000.0);
                 }
                 Some((time - reference_ms) as f64 / 1000.0)
             }
@@ -408,29 +408,29 @@ impl Scope {
             };
         let to_x = |time: i64| match x_mode {
             ScopeXAxisMode::TrackDistance => {
-                if is_comparison {
-                    if let Some((_, _, timestamps, distances)) = cached
+                if is_comparison
+                    && let Some((_, _, timestamps, distances)) = cached
                         .comparison_distance_lookups
                         .iter()
                         .find(|(s, e, ts, _)| !ts.is_empty() && time >= *s && time <= *e)
-                    {
-                        return interpolate_distance_at_ms(timestamps, distances, time);
-                    }
+                {
+                    return interpolate_distance_at_ms(timestamps, distances, time);
                 }
-                cached.primary_distance_lookup.as_ref().and_then(
-                    |(_, timestamps, distances)| {
+                cached
+                    .primary_distance_lookup
+                    .as_ref()
+                    .and_then(|(_, timestamps, distances)| {
                         interpolate_distance_at_ms(timestamps, distances, time)
-                    },
-                )
+                    })
             }
             _ => {
-                if is_comparison {
-                    if let Some(ann) = comparison.iter().find(|ann| {
+                if is_comparison
+                    && let Some(ann) = comparison.iter().find(|ann| {
                         let end = ann.end_utc_ms.unwrap_or(ann.start_utc_ms + 30_000);
                         time >= ann.start_utc_ms && time <= end
-                    }) {
-                        return Some((time - ann.start_utc_ms) as f64 / 1000.0);
-                    }
+                    })
+                {
+                    return Some((time - ann.start_utc_ms) as f64 / 1000.0);
                 }
                 Some((time - reference_ms) as f64 / 1000.0)
             }

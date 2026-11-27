@@ -771,7 +771,11 @@ impl Scope {
                     width_px,
                 );
                 let ref_speed_series = has_lap_delta.then(|| {
-                    view.query_signal_range(&self.speed_signal_id, ref_start_ms..=ref_end_ms, ref_res)
+                    view.query_signal_range(
+                        &self.speed_signal_id,
+                        ref_start_ms..=ref_end_ms,
+                        ref_res,
+                    )
                 });
                 let ref_power_series = has_lap_delta.then(|| {
                     view.query_signal_range("battery.power_kw", ref_start_ms..=ref_end_ms, ref_res)
@@ -1019,11 +1023,8 @@ impl Scope {
                     );
                     if !spd_dist.distances_m.is_empty() {
                         max_x_bound = max_x_bound.max(spd_dist.total_distance_m().max(1.0));
-                        primary_distance_lookup = Some((
-                            start_ms,
-                            spd_dist.timestamps_ms,
-                            spd_dist.distances_m,
-                        ));
+                        primary_distance_lookup =
+                            Some((start_ms, spd_dist.timestamps_ms, spd_dist.distances_m));
                     }
                 }
             } else {
@@ -1335,9 +1336,10 @@ impl Scope {
                                 ("0.0 Zero Line", 0.0, "", [148, 163, 184]),
                             ];
                             for (label, value, unit, color_rgb) in PRESET_LINES {
-                                let exists = self.config.reference_lines.iter().any(|r| {
-                                    r.label == label && (r.value - value).abs() < 1e-6
-                                });
+                                let exists =
+                                    self.config.reference_lines.iter().any(|r| {
+                                        r.label == label && (r.value - value).abs() < 1e-6
+                                    });
                                 if ui.selectable_label(exists, label).clicked() {
                                     if exists {
                                         self.config.reference_lines.retain(|r| {
@@ -2463,12 +2465,13 @@ mod tests {
         assert_eq!(lap_delta_unit(LAP_ENERGY_DELTA_SIGNAL), Some("Wh"));
 
         let mut cfg = ui::scope_settings::ScopeConfig::default();
-        cfg.reference_lines.push(ui::scope_settings::ReferenceLineSpec {
-            value: 80.0,
-            label: "80 kW Limit".to_owned(),
-            color_rgb: [239, 68, 68],
-            unit: "kW".to_owned(),
-        });
+        cfg.reference_lines
+            .push(ui::scope_settings::ReferenceLineSpec {
+                value: 80.0,
+                label: "80 kW Limit".to_owned(),
+                color_rgb: [239, 68, 68],
+                unit: "kW".to_owned(),
+            });
         let json = serde_json::to_string(&cfg).expect("serialize");
         let parsed: ui::scope_settings::ScopeConfig =
             serde_json::from_str(&json).expect("deserialize");

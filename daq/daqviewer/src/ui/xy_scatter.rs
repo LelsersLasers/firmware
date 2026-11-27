@@ -165,9 +165,7 @@ impl XYScatter {
     }
 
     pub fn set_filter_expr(&mut self, expr: Option<String>) {
-        let normalized = expr
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
+        let normalized = expr.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
         self.filter_draft = normalized.clone().unwrap_or_default();
         self.filter_expr = normalized;
         self.cached_data = None;
@@ -882,11 +880,14 @@ impl XYScatter {
                 let lo = active_x_min.min(active_y_min);
                 let hi = active_x_max.max(active_y_max);
                 plot_ui.line(
-                    egui_plot::Line::new("y = x", egui_plot::PlotPoints::from(vec![[lo, lo], [hi, hi]]))
-                        .color(text_color.linear_multiply(0.45))
-                        .style(egui_plot::LineStyle::dashed_loose())
-                        .width(1.25_f32)
-                        .allow_hover(false),
+                    egui_plot::Line::new(
+                        "y = x",
+                        egui_plot::PlotPoints::from(vec![[lo, lo], [hi, hi]]),
+                    )
+                    .color(text_color.linear_multiply(0.45))
+                    .style(egui_plot::LineStyle::dashed_loose())
+                    .width(1.25_f32)
+                    .allow_hover(false),
                 );
             }
 
@@ -911,7 +912,9 @@ impl XYScatter {
                             format!("{p_kw:.0} kW limit"),
                             egui_plot::PlotPoints::from(curve),
                         )
-                        .color(eframe::egui::Color32::from_rgba_unmultiplied(239, 68, 68, 210))
+                        .color(eframe::egui::Color32::from_rgba_unmultiplied(
+                            239, 68, 68, 210,
+                        ))
                         .style(egui_plot::LineStyle::dashed_loose())
                         .width(1.6_f32)
                         .allow_hover(false),
@@ -1820,8 +1823,7 @@ pub fn apply_filter_mask(
 
     for i in 0..timestamps_ms.len() {
         let t = timestamps_ms[i];
-        while fi + 1 < filter_ts.len()
-            && (filter_ts[fi + 1] - t).abs() <= (filter_ts[fi] - t).abs()
+        while fi + 1 < filter_ts.len() && (filter_ts[fi + 1] - t).abs() <= (filter_ts[fi] - t).abs()
         {
             fi += 1;
         }
@@ -1866,7 +1868,10 @@ pub fn fit_scatter_curve(xs: &[f64], ys: &[f64], mode: ScatterFitMode) -> Option
 
     let n = pairs.len() as f64;
     let x_min = pairs.iter().map(|(x, _)| *x).fold(f64::INFINITY, f64::min);
-    let x_max = pairs.iter().map(|(x, _)| *x).fold(f64::NEG_INFINITY, f64::max);
+    let x_max = pairs
+        .iter()
+        .map(|(x, _)| *x)
+        .fold(f64::NEG_INFINITY, f64::max);
     if (x_max - x_min).abs() < 1e-12 {
         return None;
     }
@@ -1980,6 +1985,7 @@ fn solve_3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
         let diag = a[col][col];
         for row in (col + 1)..3 {
             let factor = a[row][col] / diag;
+            #[allow(clippy::needless_range_loop)]
             for k in col..3 {
                 a[row][k] -= factor * a[col][k];
             }
@@ -2075,10 +2081,7 @@ mod tests {
         assert!((lin.coeffs[1] + 1.25).abs() < 1e-9);
         assert!((lin.r_squared - 1.0).abs() < 1e-9);
 
-        let quad_ys: Vec<f64> = xs
-            .iter()
-            .map(|&x| 0.05 * x * x - 0.3 * x + 2.0)
-            .collect();
+        let quad_ys: Vec<f64> = xs.iter().map(|&x| 0.05 * x * x - 0.3 * x + 2.0).collect();
         let quad =
             fit_scatter_curve(&xs, &quad_ys, ScatterFitMode::Quadratic).expect("quadratic fit");
         assert!((quad.coeffs[0] - 0.05).abs() < 1e-9);

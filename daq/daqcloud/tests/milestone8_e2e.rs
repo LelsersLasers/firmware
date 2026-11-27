@@ -232,7 +232,8 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
     // Wait for Instance A to finish uploading both partitions before Instance B connects,
     // so Instance B's initial day-fit snap sees the full >15m span and stays in 1Hz overview.
     let client = reqwest::Client::new();
-    let upload_deadline = Instant::now() + Duration::from_secs(10);
+    let upload_deadline = Instant::now() + Duration::from_secs(25);
+    let mut uploaded_both = false;
     while Instant::now() < upload_deadline {
         router_a.poll_cloud_sync();
         if let Ok(resp) = client
@@ -242,10 +243,15 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             && let Ok(json) = resp.json::<serde_json::Value>().await
             && json["partitions"].as_array().is_some_and(|p| p.len() == 2)
         {
+            uploaded_both = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(
+        uploaded_both,
+        "Instance A did not finish uploading both partitions before timeout"
+    );
 
     // -------------------------------------------------------------------------
     // 2. Instance B: Point at an empty local folder and connect to daqcloud
@@ -263,7 +269,8 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .expect("connect Router B to daqcloud");
 
     // Wait for Instance A to finish uploading and Instance B to receive the partitions & 1Hz overview
-    let sync_deadline = Instant::now() + Duration::from_secs(10);
+    let sync_deadline = Instant::now() + Duration::from_secs(25);
+    let mut synced_both = false;
     while Instant::now() < sync_deadline {
         router_a.poll_cloud_sync();
         router_b.poll_cloud_sync();
@@ -271,10 +278,15 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             && router_b.tile_cache().is_partition_preloaded(&part_id)
             && router_b.tile_cache().is_partition_preloaded(&part_id_2)
         {
+            synced_both = true;
             break;
         }
-        thread::sleep(Duration::from_millis(10));
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert!(
+        synced_both,
+        "Instance B did not sync and preload both partitions before timeout"
+    );
 
     // Verify Instance B sees the Track Day on its timeline and has preloaded 1Hz overview + states,
     // while `full_res.parquet` is NOT yet downloaded locally (`is_local == false`).

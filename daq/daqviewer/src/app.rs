@@ -582,11 +582,7 @@ impl ViewerState {
                     range,
                     daqcore::router::Resolution::FullRes,
                 );
-                let staleness_ms = self
-                    .router
-                    .formula_engine()
-                    .max_staleness_ms()
-                    .max(1_000);
+                let staleness_ms = self.router.formula_engine().max_staleness_ms().max(1_000);
                 let gps_pts = ui::gps_plot::filter_and_align_gps_points(
                     &lat,
                     &lon,
