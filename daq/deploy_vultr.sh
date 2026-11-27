@@ -66,8 +66,11 @@ if [[ "${SYNC_DATA}" == "true" ]]; then
             "${DAQ_DIR}/cloud_store/cloud_registry.sqlite" \
             "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null
     fi
+    ssh "${REMOTE_HOST}" "systemctl stop daqcloud.service || true; rm -f '${REMOTE_DIR}/cloud_store/cloud_registry.sqlite-wal' '${REMOTE_DIR}/cloud_store/cloud_registry.sqlite-shm'"
     rsync -avz \
         --exclude='local_registry.sqlite*' \
+        --exclude='*.sqlite-wal' \
+        --exclude='*.sqlite-shm' \
         "${DAQ_DIR}/cloud_store/" \
         "${REMOTE_HOST}:${REMOTE_DIR}/cloud_store/"
 fi

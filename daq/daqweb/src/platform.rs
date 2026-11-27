@@ -18,6 +18,7 @@ use std::{
 };
 
 pub const WEB_SETTINGS_STORAGE_KEY: &str = "per_daqweb_settings_v1";
+pub const CURRENT_WEB_PRESET_VERSION: u32 = 2;
 
 /// Browser environment abstraction implemented by `WasmBrowserEnv` (`web_sys` in the browser)
 /// and [`MemoryBrowserEnv`] (in headless/integration tests).
@@ -156,6 +157,8 @@ pub struct WebSettings {
     pub active_workspace_tab: Option<String>,
     #[serde(default)]
     pub last_workspace_share: Option<String>,
+    #[serde(default)]
+    pub preset_version: u32,
 }
 
 fn default_true() -> bool {
@@ -177,6 +180,7 @@ impl Default for WebSettings {
             daqview_file_path: default_daqview_filename(),
             active_workspace_tab: Some("vd_handling_suspension".to_owned()),
             last_workspace_share: None,
+            preset_version: CURRENT_WEB_PRESET_VERSION,
         }
     }
 }
@@ -232,6 +236,10 @@ impl<B: BrowserEnv> WebPlatform<B> {
             .unwrap_or_default();
         if !origin.trim().is_empty() && settings.cloud_url.trim().is_empty() {
             settings.cloud_url = origin;
+        }
+        if settings.preset_version < CURRENT_WEB_PRESET_VERSION {
+            settings.last_workspace_share = None;
+            settings.preset_version = CURRENT_WEB_PRESET_VERSION;
         }
         settings
     }
@@ -390,6 +398,7 @@ impl<B: BrowserEnv> ViewerPlatform for WebPlatform<B> {
             daqview_file_path: extract_filename(&state.workspace_view_modal.save_file_path),
             active_workspace_tab: state.active_workspace_tab.clone(),
             last_workspace_share: share,
+            preset_version: CURRENT_WEB_PRESET_VERSION,
         };
         if let Ok(json) = serde_json::to_string(&settings) {
             self.browser.save_storage(WEB_SETTINGS_STORAGE_KEY, &json);
