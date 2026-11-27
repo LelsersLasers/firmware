@@ -1,6 +1,7 @@
 pub mod align;
 pub mod distance;
 pub mod expr;
+pub mod params;
 
 pub use align::{
     AlignedXY, AlignedXYZ, TargetGrid, align_series_map, align_xy_pairs, align_xyz_triples,
@@ -15,6 +16,10 @@ pub use expr::{
     AnalysisError, BinaryOp, CompiledDerivedSignal, DEFAULT_DERIVATIVE_WINDOW_MS,
     DEFAULT_MAX_STALENESS_MS, DerivedSignalDef, DerivedSignalsConfigFile, Expr, ScalarFn, SeriesFn,
     UnaryOp, canonicalize_signal_ref, compile_and_sort_derived_signals, eval_series_fn,
+};
+pub use params::{
+    BUILTIN_VEHICLE_PARAMS_JSON, PARAM_PREFIX, VehicleParamEntry, VehicleParams, VehicleProfile,
+    is_param_ref, strip_param_prefix,
 };
 
 use crate::router::{
@@ -51,6 +56,7 @@ pub struct FormulaEngine {
     ordered: Vec<CompiledDerivedSignal>,
     index_by_id: BTreeMap<String, usize>,
     max_staleness_ms: i64,
+    vehicle_params: VehicleParams,
 }
 
 impl Default for FormulaEngine {
@@ -66,6 +72,7 @@ impl FormulaEngine {
             ordered: Vec::new(),
             index_by_id: BTreeMap::new(),
             max_staleness_ms: DEFAULT_MAX_STALENESS_MS,
+            vehicle_params: VehicleParams::with_builtin(),
         }
     }
 
@@ -93,6 +100,7 @@ impl FormulaEngine {
             ordered,
             index_by_id,
             max_staleness_ms: DEFAULT_MAX_STALENESS_MS,
+            vehicle_params: VehicleParams::with_builtin(),
         })
     }
 
@@ -116,6 +124,30 @@ impl FormulaEngine {
 
     pub fn set_max_staleness_ms(&mut self, max_staleness_ms: i64) {
         self.max_staleness_ms = max_staleness_ms.max(1);
+    }
+
+    pub fn vehicle_params(&self) -> &VehicleParams {
+        &self.vehicle_params
+    }
+
+    pub fn vehicle_params_mut(&mut self) -> &mut VehicleParams {
+        &mut self.vehicle_params
+    }
+
+    pub fn set_vehicle_params(&mut self, params: VehicleParams) {
+        self.vehicle_params = params;
+    }
+
+    pub fn set_vehicle_param(&mut self, key_or_ref: &str, value: f64) -> bool {
+        self.vehicle_params.set_value(key_or_ref, value)
+    }
+
+    pub fn set_active_vehicle_profile(&mut self, profile_id: &str) -> bool {
+        self.vehicle_params.set_active_profile(profile_id)
+    }
+
+    pub fn reset_active_vehicle_profile(&mut self) -> bool {
+        self.vehicle_params.reset_active_to_builtin()
     }
 
     pub fn contains(&self, id: &str) -> bool {
@@ -247,6 +279,9 @@ impl FormulaEngine {
         let mut stack = expr.referenced_signals();
 
         while let Some(ref_id) = stack.pop() {
+            if is_param_ref(&ref_id) {
+                continue;
+            }
             if let Some(compiled) = self.get(&ref_id) {
                 if needed_derived_ids.insert(compiled.def.id.clone()) {
                     for dep in &compiled.dependencies {
@@ -344,7 +379,9 @@ impl FormulaEngine {
         let has_series_fn =
             expr.contains_series_fn() || derived_plan.iter().any(|s| s.ast.contains_series_fn());
 
-        // Stateful calculus/window functions (`derivative`, `integral`, `lowpass`, `rolling_mean`)
+        let param_refs = self.collect_param_refs(expr, &derived_plan);
+
+        // Stateful calculus/window functions (`derivative`, `integral`, `lowpass`, `rolling_mean`, etc.)
         // must be evaluated on the native union grid first before resampling onto an explicit/uniform
         // target grid so coarse export grids do not distort derivatives/filters or exceed staleness.
         let (timestamps_ms, mean_cols, mean_out) = if has_series_fn
@@ -355,6 +392,7 @@ impl FormulaEngine {
             if union_ts.is_empty() {
                 return Ok(SignalSeries::empty_for(resolution));
             }
+            self.inject_param_columns(&param_refs, union_ts.len(), &mut union_cols);
             for step in &derived_plan {
                 let vals = step
                     .ast
@@ -394,6 +432,7 @@ impl FormulaEngine {
             if timestamps_ms.is_empty() {
                 return Ok(SignalSeries::empty_for(resolution));
             }
+            self.inject_param_columns(&param_refs, timestamps_ms.len(), &mut mean_cols);
             for step in &derived_plan {
                 let vals =
                     step.ast
@@ -420,6 +459,8 @@ impl FormulaEngine {
                     effective_staleness_ms,
                     true,
                 );
+                self.inject_param_columns(&param_refs, timestamps_ms.len(), &mut min_cols);
+                self.inject_param_columns(&param_refs, timestamps_ms.len(), &mut max_cols);
 
                 for step in &derived_plan {
                     if let Ok((lo, hi)) = step.ast.eval_bounds_aligned(
@@ -483,6 +524,39 @@ impl FormulaEngine {
             values: mean_out,
         })
     }
+
+    fn collect_param_refs(
+        &self,
+        expr: &Expr,
+        derived_plan: &[CompiledDerivedSignal],
+    ) -> BTreeSet<String> {
+        let mut refs = BTreeSet::new();
+        for r in expr.referenced_signals() {
+            if is_param_ref(&r) {
+                refs.insert(r);
+            }
+        }
+        for step in derived_plan {
+            for r in &step.dependencies {
+                if is_param_ref(r) {
+                    refs.insert(r.clone());
+                }
+            }
+        }
+        refs
+    }
+
+    fn inject_param_columns(
+        &self,
+        param_refs: &BTreeSet<String>,
+        len: usize,
+        cols: &mut BTreeMap<String, Vec<f64>>,
+    ) {
+        for pref in param_refs {
+            let val = self.vehicle_params.get_value(pref).unwrap_or(f64::NAN);
+            cols.insert(pref.clone(), vec![val; len]);
+        }
+    }
 }
 
 fn align_envelope_bound(
@@ -529,6 +603,54 @@ fn parse_derived_signals_json(json: &str) -> Result<Vec<DerivedSignalDef>, Analy
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formula_engine_resolves_vehicle_params_without_fetching_raw() {
+        let mut engine = FormulaEngine::empty();
+        engine
+            .upsert_formula(DerivedSignalDef {
+                id: "vd.test_force_n".to_owned(),
+                label: "Test Force".to_owned(),
+                expression: "IMU_acceleration.X_axis * 9.80665 * param.mass_kg".to_owned(),
+                unit: "N".to_owned(),
+                updated_at_ms: 0,
+                deleted: false,
+            })
+            .unwrap();
+
+        let (plan, raw_ids) = engine
+            .execution_plan_for_expr(&Expr::parse("vd.test_force_n").unwrap())
+            .unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(raw_ids, vec!["IMU_acceleration.X_axis".to_owned()]);
+
+        let ax = SignalSeries::Exact {
+            timestamps_ms: vec![0, 100],
+            values: vec![1.0, -0.5],
+        };
+        let out = engine
+            .evaluate_channel_with("vd.test_force_n", &TargetGrid::Union, Resolution::FullRes, |id| {
+                assert_eq!(id, "IMU_acceleration.X_axis");
+                ax.clone()
+            })
+            .unwrap();
+        let SignalSeries::Exact { values, .. } = out else {
+            panic!("expected exact series");
+        };
+        assert!((values[0] - 280.0 * 9.80665).abs() < 1e-6);
+        assert!((values[1] + 140.0 * 9.80665).abs() < 1e-6);
+
+        assert!(engine.set_vehicle_param("param.mass_kg", 300.0));
+        let out2 = engine
+            .evaluate_channel_with("vd.test_force_n", &TargetGrid::Union, Resolution::FullRes, |_| {
+                ax.clone()
+            })
+            .unwrap();
+        let SignalSeries::Exact { values: v2, .. } = out2 else {
+            panic!("expected exact series");
+        };
+        assert!((v2[0] - 300.0 * 9.80665).abs() < 1e-6);
+    }
 
     #[test]
     fn builtin_derived_signals_json_compiles_and_sorts_cleanly() {
