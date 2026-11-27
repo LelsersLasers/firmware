@@ -35,6 +35,10 @@ pub(super) enum Gesture {
         lane: usize,
         previous: Pos2,
     },
+    /// Dragging the playhead line or top triangle handle live-scrubs the playhead continuously.
+    ScrubPlayhead {
+        lane: usize,
+    },
 }
 impl Gesture {
     fn lane(&self) -> usize {
@@ -42,7 +46,8 @@ impl Gesture {
             Self::SelectStats { lane, .. }
             | Self::ZoomRange { lane, .. }
             | Self::Measure { lane, .. }
-            | Self::Pan { lane, .. } => *lane,
+            | Self::Pan { lane, .. }
+            | Self::ScrubPlayhead { lane } => *lane,
         }
     }
 }
@@ -134,12 +139,27 @@ pub(super) fn handle(
                 measurements.next = 1 - slot;
                 *gesture = Some(Gesture::Measure { lane, slot });
             } else {
-                *gesture = Some(Gesture::SelectStats {
-                    lane,
-                    origin: pointer,
-                    start: time,
-                    end: time,
+                let playhead_px = to_x(view.timeline.setpoint_utc_ms()).map(|x| {
+                    plot.screen_from_plot(egui_plot::PlotPoint::new(x.clamp(0.0, max_x), 0.0))
+                        .x
+                        .clamp(frame.left() + 1.5, frame.right() - 1.5)
                 });
+                let near_playhead = playhead_px.is_some_and(|px| {
+                    (px - pointer.x).abs() <= 7.5
+                        && ((pointer.y - frame.top()) <= 14.0 || (px - frame.left()) > 10.0)
+                });
+                if near_playhead {
+                    measurements.selection = None;
+                    view.request_setpoint_utc_ms(time);
+                    *gesture = Some(Gesture::ScrubPlayhead { lane });
+                } else {
+                    *gesture = Some(Gesture::SelectStats {
+                        lane,
+                        origin: pointer,
+                        start: time,
+                        end: time,
+                    });
+                }
             }
         }
     }
@@ -148,6 +168,14 @@ pub(super) fn handle(
         .is_some_and(|gesture| gesture.lane() == lane);
     if owns && let Some(pointer) = pointer {
         match gesture.as_mut().unwrap() {
+            Gesture::ScrubPlayhead { .. } => {
+                if (down || released)
+                    && let Some(time) = time_at(pointer)
+                {
+                    measurements.selection = None;
+                    view.request_setpoint_utc_ms(time);
+                }
+            }
             Gesture::SelectStats {
                 origin, start, end, ..
             } => {

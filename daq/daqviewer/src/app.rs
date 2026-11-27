@@ -651,12 +651,25 @@ impl ViewerState {
                             }
                             candidates.sort_by(|a, b| a.1.total_cmp(&b.1));
                             self.router.timeline_mut().clear_selected_annotations();
+                            let mut primary_range: Option<(i64, i64)> = None;
                             for (ann, _, _) in candidates.into_iter().take(2) {
+                                if primary_range.is_none()
+                                    && let Some(end_ms) = ann.end_utc_ms
+                                    && end_ms > ann.start_utc_ms
+                                {
+                                    primary_range = Some((ann.start_utc_ms, end_ms));
+                                }
                                 self.router.timeline_mut().toggle_comparison_annotation(
                                     ann.id.clone(),
                                     ann.start_utc_ms,
                                     ann.end_utc_ms,
                                 );
+                            }
+                            if let Some((ref_start, ref_end)) = primary_range {
+                                let mid_ms = ref_start + (ref_end - ref_start) * 35 / 100;
+                                self.router
+                                    .timeline_mut()
+                                    .set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
                             }
                         }
                     }
@@ -674,14 +687,37 @@ impl ViewerState {
                         start_utc_ms,
                         end_utc_ms,
                     );
+                    if let Some(first_id) = self
+                        .router
+                        .timeline()
+                        .selected_annotation_ids()
+                        .first()
+                        .cloned()
+                        && let Ok(all_anns) = self.router.all_annotations_cached()
+                        && let Some(primary) = all_anns.iter().find(|a| a.id == first_id)
+                        && let Some(p_end) = primary.end_utc_ms
+                        && p_end > primary.start_utc_ms
+                    {
+                        let p_start = primary.start_utc_ms;
+                        let tl = self.router.timeline_mut();
+                        let cur_sp = tl.setpoint_utc_ms();
+                        let offset = if cur_sp > p_start && cur_sp < p_end {
+                            cur_sp - p_start
+                        } else {
+                            (p_end - p_start) * 35 / 100
+                        };
+                        tl.snap_to_range_ms(p_start, p_end);
+                        tl.set_setpoint(daqcore::time::Time::from_unix_millis(p_start + offset));
+                    }
                 } else {
                     self.router.timeline_mut().clear_selected_annotations();
                     if let Some(end) = end_utc_ms
                         && end > start_utc_ms
                     {
-                        self.router
-                            .timeline_mut()
-                            .snap_to_range_ms(start_utc_ms, end);
+                        let mid_ms = start_utc_ms + (end - start_utc_ms) * 35 / 100;
+                        let tl = self.router.timeline_mut();
+                        tl.snap_to_range_ms(start_utc_ms, end);
+                        tl.set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
                     } else {
                         self.router
                             .timeline_mut()

@@ -270,6 +270,7 @@ struct CachedScopeData {
     primary_max: f64,
     max_x_bound: f64,
     primary_distance_lookup: Option<(i64, Vec<i64>, Vec<f64>)>,
+    comparison_distance_lookups: Vec<(i64, i64, Vec<i64>, Vec<f64>)>,
     channel_minmax_mean: Vec<Option<(f64, f64, f64)>>,
     channel_cursor_lookups: Vec<ChannelCursorLookup>,
     mapped_traces: Vec<PreparedTrace>,
@@ -698,6 +699,7 @@ impl Scope {
             let mut raw_traces: Vec<PreparedTrace> = Vec::new();
             let mut max_x_bound = duration_s;
             let mut primary_distance_lookup: Option<(i64, Vec<i64>, Vec<f64>)> = None;
+            let mut comparison_distance_lookups: Vec<(i64, i64, Vec<i64>, Vec<f64>)> = Vec::new();
 
             // Resolve missing units for virtual lap delta channels (`lap.time_delta_s`, etc.)
             for ch in &mut self.channels {
@@ -716,6 +718,42 @@ impl Scope {
                     egui_plot::LineStyle::dotted_dense(),
                     egui_plot::LineStyle::dashed_loose(),
                 ];
+
+                if self.x_axis_mode == ScopeXAxisMode::TrackDistance {
+                    for ann in &comparison_annotations {
+                        let ann_start_ms = ann.start_utc_ms;
+                        let ann_end_ms = ann
+                            .end_utc_ms
+                            .unwrap_or(ann.start_utc_ms + 30_000)
+                            .max(ann.start_utc_ms + 1_000);
+                        let ann_res = daqcore::router::Resolution::for_window_ms(
+                            (ann_end_ms - ann_start_ms).max(1),
+                            width_px,
+                        );
+                        let spd_dist = view.query_signal_vs_distance(
+                            &self.speed_signal_id,
+                            &self.speed_signal_id,
+                            ann_start_ms..=ann_end_ms,
+                            ann_res,
+                        );
+                        if !spd_dist.distances_m.is_empty() {
+                            max_x_bound = max_x_bound.max(spd_dist.total_distance_m().max(1.0));
+                            if primary_distance_lookup.is_none() {
+                                primary_distance_lookup = Some((
+                                    ann_start_ms,
+                                    spd_dist.timestamps_ms.clone(),
+                                    spd_dist.distances_m.clone(),
+                                ));
+                            }
+                            comparison_distance_lookups.push((
+                                ann_start_ms,
+                                ann_end_ms,
+                                spd_dist.timestamps_ms,
+                                spd_dist.distances_m,
+                            ));
+                        }
+                    }
+                }
 
                 // Precompute reference speed/power once if any channel requests a virtual `lap.*` delta
                 let has_lap_delta = self
@@ -972,6 +1010,22 @@ impl Scope {
                         envelope_bands: Vec::new(),
                     });
                 }
+                if primary_distance_lookup.is_none() {
+                    let spd_dist = view.query_signal_vs_distance(
+                        &self.speed_signal_id,
+                        &self.speed_signal_id,
+                        start_ms..=end_ms,
+                        resolution,
+                    );
+                    if !spd_dist.distances_m.is_empty() {
+                        max_x_bound = max_x_bound.max(spd_dist.total_distance_m().max(1.0));
+                        primary_distance_lookup = Some((
+                            start_ms,
+                            spd_dist.timestamps_ms,
+                            spd_dist.distances_m,
+                        ));
+                    }
+                }
             } else {
                 for (ch_idx, ch) in self.channels.iter().enumerate() {
                     let unit_idx = channel_unit_group[ch_idx];
@@ -1079,6 +1133,7 @@ impl Scope {
                 primary_max,
                 max_x_bound,
                 primary_distance_lookup,
+                comparison_distance_lookups,
                 channel_minmax_mean,
                 channel_cursor_lookups,
                 mapped_traces,
@@ -2420,5 +2475,210 @@ mod tests {
         assert_eq!(parsed.reference_lines.len(), 1);
         assert_eq!(parsed.reference_lines[0].label, "80 kW Limit");
         assert!((parsed.reference_lines[0].value - 80.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn track_distance_comparison_mode_populates_lookups_and_scrubs_playhead() {
+        use daqcore::{
+            frame::{FrameKind, ParsedFrame},
+            superdbc::database::Database,
+        };
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+
+        let db_json = r#"{
+          "content_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "versions": { "schema_version": "1.1", "hash": "test_dist_cmp" },
+          "buses": {
+            "VCAN": {
+              "bus_id": 0,
+              "baud_rate": 500000,
+              "nodes": [],
+              "messages": [
+                {
+                  "id": 256,
+                  "is_extended_id": false,
+                  "message_name": "gps_speed_heading",
+                  "transmitter": "GPS",
+                  "receivers": ["MAIN_MODULE"],
+                  "length_bytes": 4,
+                  "nominal_period_ms": 100,
+                  "priority": 2,
+                  "description": "",
+                  "signals": [
+                    {
+                      "signal_name": "gps_speed",
+                      "description": "",
+                      "data_type": "unsigned",
+                      "raw_type": "unsigned",
+                      "start_bit": 0,
+                      "bit_length": 16,
+                      "byte_order": "little_endian",
+                      "scale": 0.1,
+                      "offset": 0.0,
+                      "limits": null,
+                      "unit": "m/s",
+                      "choices": null,
+                      "display_format": null
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }"#;
+        let db = Database::from_json(db_json).expect("parse test db");
+        let base_ms = 1_788_719_700_000;
+        let mut router = daqcore::router::VirtualTimelineRouter::live(
+            daqcore::time::Time::from_unix_millis(base_ms + 30_000),
+            30.0,
+        )
+        .expect("live router");
+
+        // Ingest 30 seconds of 10 m/s speed samples
+        for i in 0..=300 {
+            let ts = base_ms + i * 100;
+            let payload = db
+                .encode(0, 256, &[("gps_speed", 10.0)])
+                .expect("encode speed");
+            let decoded = db.decode(0, 256, &payload).ok();
+            router.ingest_frame(ParsedFrame {
+                timestamp: daqcore::time::Time::from_unix_millis(ts),
+                bus_id: 0,
+                kind: FrameKind::Data,
+                dlc: payload.len() as u8,
+                identity: 256,
+                raw_bytes: payload,
+                decoded,
+            });
+        }
+
+        // Add two 10s lap annotations and enable comparison mode
+        let lap1 = daqcore::storage::Annotation {
+            id: "auto_lap_1".to_owned(),
+            track_day_id: "day".to_owned(),
+            start_utc_ms: base_ms,
+            end_utc_ms: Some(base_ms + 10_000),
+            name: "Lap 1".to_owned(),
+            category: "lap".to_owned(),
+            notes: String::new(),
+            color: "#0ea5e9".to_owned(),
+            author: "test".to_owned(),
+            source: "auto".to_owned(),
+            updated_at_ms: base_ms,
+            deleted: false,
+        };
+        let lap2 = daqcore::storage::Annotation {
+            id: "auto_lap_2".to_owned(),
+            track_day_id: "day".to_owned(),
+            start_utc_ms: base_ms + 12_000,
+            end_utc_ms: Some(base_ms + 22_000),
+            name: "Lap 2".to_owned(),
+            category: "lap".to_owned(),
+            notes: String::new(),
+            color: "#10b981".to_owned(),
+            author: "test".to_owned(),
+            source: "auto".to_owned(),
+            updated_at_ms: base_ms,
+            deleted: false,
+        };
+        let _ = router.upsert_annotation(&lap1);
+        let _ = router.upsert_annotation(&lap2);
+        router.timeline_mut().toggle_comparison_annotation(
+            lap1.id.clone(),
+            lap1.start_utc_ms,
+            lap1.end_utc_ms,
+        );
+        router.timeline_mut().toggle_comparison_annotation(
+            lap2.id.clone(),
+            lap2.start_utc_ms,
+            lap2.end_utc_ms,
+        );
+        router
+            .timeline_mut()
+            .set_setpoint(daqcore::time::Time::from_unix_millis(base_ms + 4_000));
+
+        // Even a virtual lap-delta-only scope must populate `primary_distance_lookup`
+        // and `comparison_distance_lookups` and allow click-to-scrub in TrackDistance mode.
+        let mut delta_scope = Scope::new_multi(
+            1,
+            "Lap Time Delta vs Distance",
+            vec![(
+                "lap.time_delta_s".to_owned(),
+                "time_delta_s".to_owned(),
+                "s".to_owned(),
+            )],
+        );
+        delta_scope.x_axis_mode = ScopeXAxisMode::TrackDistance;
+        delta_scope.speed_signal_id = "gps_speed_heading.gps_speed".to_owned();
+
+        let ctx = egui::Context::default();
+        ui::theme::store_theme(&ctx, ui::theme::ThemeSelection::default().get_colors());
+
+        let view = workspace_view::WorkspaceDataView::new(&router);
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 300.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = delta_scope.show(ui, &view);
+                });
+            },
+        );
+
+        let cached = delta_scope.cached_data.as_ref().expect("cached scope data");
+        assert!(
+            cached.primary_distance_lookup.is_some(),
+            "Lap delta scope must populate primary_distance_lookup in TrackDistance compare mode"
+        );
+        assert_eq!(cached.comparison_distance_lookups.len(), 2);
+
+        let frame = delta_scope.plot_frames[0];
+        let click_pos = frame.center();
+        let mut scrubbed_ms = None;
+        for events in [
+            vec![Event::PointerMoved(click_pos)],
+            vec![Event::PointerButton {
+                pos: click_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            vec![Event::PointerButton {
+                pos: click_pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            let step_view = workspace_view::WorkspaceDataView::new(&router);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 300.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = delta_scope.show(ui, &step_view);
+                    });
+                },
+            );
+            if let Some(req) = step_view.requested_setpoint_utc_ms() {
+                scrubbed_ms = Some(req);
+            }
+        }
+        let target_ms = scrubbed_ms.expect("clicking distance comparison scope scrubs playhead");
+        assert!(
+            target_ms >= base_ms + 3_000 && target_ms <= base_ms + 7_000,
+            "expected scrubbed timestamp near mid-lap, got {target_ms} (base={base_ms})"
+        );
     }
 }

@@ -73,12 +73,22 @@ struct ScatterCacheKey {
     data_revision: u64,
 }
 
+#[derive(Clone, Debug)]
+struct ScatterRunSlice {
+    start_idx: usize,
+    end_idx: usize,
+    start_utc_ms: i64,
+    end_utc_ms: i64,
+    color: eframe::egui::Color32,
+}
+
 struct CachedScatterData {
     key: ScatterCacheKey,
     x_unit: String,
     y_unit: String,
     z_unit: String,
     timestamps_ms: Vec<i64>,
+    distances_m: Vec<f64>,
     x_vals: Vec<f64>,
     y_vals: Vec<f64>,
     z_vals: Option<Vec<f64>>,
@@ -87,6 +97,8 @@ struct CachedScatterData {
     z_range: Option<(f64, f64)>,
     color_bins: Vec<(eframe::egui::Color32, Vec<[f64; 2]>)>,
     run_legend: Vec<(String, eframe::egui::Color32, usize)>,
+    run_slices: Vec<ScatterRunSlice>,
+    ref_distance_lookup: Option<(Vec<i64>, Vec<f64>)>,
     fit_result: Option<ScatterFitResult>,
     filter_error: Option<String>,
 }
@@ -332,11 +344,14 @@ impl XYScatter {
             };
 
             let mut timestamps_ms: Vec<i64> = Vec::new();
+            let mut distances_m: Vec<f64> = Vec::new();
             let mut x_vals: Vec<f64> = Vec::new();
             let mut y_vals: Vec<f64> = Vec::new();
             let mut z_vals: Option<Vec<f64>> = None;
             let mut color_bins: Vec<(eframe::egui::Color32, Vec<[f64; 2]>)> = Vec::new();
             let mut run_legend: Vec<(String, eframe::egui::Color32, usize)> = Vec::new();
+            let mut run_slices: Vec<ScatterRunSlice> = Vec::new();
+            let mut ref_distance_lookup: Option<(Vec<i64>, Vec<f64>)> = None;
 
             if self.color_by_run && comparison_annotations.len() >= 2 {
                 let per_run_cap = (4_000usize / comparison_annotations.len()).max(400);
@@ -357,6 +372,15 @@ impl XYScatter {
                         staleness_ms,
                         per_run_cap,
                     );
+                    let (lookup_ts, lookup_ds, rdists) = compute_scatter_distances(
+                        view,
+                        ann.start_utc_ms..=ann_end_ms,
+                        ann_res,
+                        &rts,
+                    );
+                    if ref_distance_lookup.is_none() && !lookup_ts.is_empty() {
+                        ref_distance_lookup = Some((lookup_ts, lookup_ds));
+                    }
                     let color = ui::scope::CHANNEL_PALETTE
                         [run_idx % ui::scope::CHANNEL_PALETTE.len()]
                     .gamma_multiply(0.84);
@@ -375,9 +399,18 @@ impl XYScatter {
                     if !pts.is_empty() {
                         color_bins.push((color, pts));
                     }
+                    let start_idx = timestamps_ms.len();
                     timestamps_ms.extend(rts);
+                    distances_m.extend(rdists);
                     x_vals.extend(rx);
                     y_vals.extend(ry);
+                    run_slices.push(ScatterRunSlice {
+                        start_idx,
+                        end_idx: timestamps_ms.len(),
+                        start_utc_ms: ann.start_utc_ms,
+                        end_utc_ms: ann_end_ms,
+                        color,
+                    });
                 }
             } else {
                 let (ts, xv, yv, zv) = query_filtered_xy_range(
@@ -391,7 +424,13 @@ impl XYScatter {
                     staleness_ms,
                     4_000,
                 );
+                let (lookup_ts, lookup_ds, dists) =
+                    compute_scatter_distances(view, range_ms.clone(), resolution, &ts);
+                if !lookup_ts.is_empty() {
+                    ref_distance_lookup = Some((lookup_ts, lookup_ds));
+                }
                 timestamps_ms = ts;
+                distances_m = dists;
                 x_vals = xv;
                 y_vals = yv;
                 z_vals = zv;
@@ -455,6 +494,7 @@ impl XYScatter {
                 y_unit,
                 z_unit,
                 timestamps_ms,
+                distances_m,
                 x_vals,
                 y_vals,
                 z_vals,
@@ -463,6 +503,8 @@ impl XYScatter {
                 z_range,
                 color_bins,
                 run_legend,
+                run_slices,
+                ref_distance_lookup,
                 fit_result,
                 filter_error,
             });
@@ -960,10 +1002,22 @@ impl XYScatter {
                         best_idx = i;
                     }
                 }
-                let nearest_ms = timestamps_ms[best_idx];
-                view.set_hover_utc_ms(Some(nearest_ms));
+                let raw_ms = timestamps_ms[best_idx];
+                let dist_m = cached.distances_m.get(best_idx).copied();
+                let target_ms = if !cached.run_slices.is_empty()
+                    && let (Some(d), Some((ref_ts, ref_ds))) =
+                        (dist_m, cached.ref_distance_lookup.as_ref())
+                {
+                    interpolate_ms_at_distance_xy(ref_ts, ref_ds, d).unwrap_or(raw_ms)
+                } else {
+                    raw_ms
+                };
+                view.set_hover_utc_ms(Some(target_ms));
+                if let Some(d) = dist_m {
+                    view.set_hover_distance_m(Some(d));
+                }
                 if plot_ui.response().clicked() {
-                    view.request_setpoint_utc_ms(nearest_ms);
+                    view.request_setpoint_utc_ms(target_ms);
                 }
             }
         });
@@ -1029,13 +1083,152 @@ impl XYScatter {
             let playhead_col = theme.playhead_color();
             let hover_col = theme.hover_cursor_color();
 
-            // Recent comet trail leading up to playhead (`setpoint_ms`)
-            if !timestamps_ms.is_empty() {
-                let trail_start = setpoint_ms.saturating_sub(COMET_TRAIL_MS);
-                let lo = timestamps_ms.partition_point(|&t| t < trail_start);
+            if !cached.run_slices.is_empty() {
+                // Multi-run comparison mode: resolve playhead track distance and highlight matching
+                // points & comet trails across every compared run simultaneously.
+                let playhead_dist_m = cached
+                    .run_slices
+                    .iter()
+                    .find(|s| {
+                        s.start_idx < s.end_idx
+                            && setpoint_ms >= s.start_utc_ms
+                            && setpoint_ms <= s.end_utc_ms
+                    })
+                    .and_then(|s| {
+                        let ts = &timestamps_ms[s.start_idx..s.end_idx];
+                        let ds = &cached.distances_m[s.start_idx..s.end_idx];
+                        interpolate_distance_at_ms_xy(ts, ds, setpoint_ms)
+                    })
+                    .or_else(|| {
+                        cached
+                            .ref_distance_lookup
+                            .as_ref()
+                            .and_then(|(ts, ds)| interpolate_distance_at_ms_xy(ts, ds, setpoint_ms))
+                    });
+
+                for slice in &cached.run_slices {
+                    if slice.start_idx >= slice.end_idx {
+                        continue;
+                    }
+                    let slice_ts = &timestamps_ms[slice.start_idx..slice.end_idx];
+                    let slice_ds = &cached.distances_m[slice.start_idx..slice.end_idx];
+                    let local_play_idx = if let Some(d_target) = playhead_dist_m {
+                        slice_ds
+                            .partition_point(|&d| d <= d_target)
+                            .saturating_sub(1)
+                            .min(slice_ds.len() - 1)
+                    } else {
+                        slice_ts
+                            .partition_point(|&t| t <= setpoint_ms)
+                            .saturating_sub(1)
+                            .min(slice_ts.len() - 1)
+                    };
+                    let play_idx = slice.start_idx + local_play_idx;
+                    let play_t = timestamps_ms[play_idx];
+                    let trail_start = play_t.saturating_sub(COMET_TRAIL_MS);
+                    let local_lo = slice_ts.partition_point(|&t| t < trail_start);
+                    let lo = slice.start_idx + local_lo;
+                    let hi = (play_idx + 1).min(slice.end_idx);
+                    if lo < hi {
+                        let comet_screen: Vec<eframe::egui::Pos2> = (lo..hi)
+                            .map(|i| {
+                                transform.position_from_point(&egui_plot::PlotPoint::new(
+                                    x_vals[i], y_vals[i],
+                                ))
+                            })
+                            .collect();
+                        if comet_screen.len() >= 2 {
+                            painter.add(eframe::egui::Shape::line(
+                                comet_screen.clone(),
+                                eframe::egui::Stroke::new(
+                                    1.8_f32,
+                                    slice.color.gamma_multiply(0.85),
+                                ),
+                            ));
+                        }
+                        for pos in comet_screen {
+                            painter.circle_filled(pos, 3.0_f32, slice.color);
+                        }
+                    }
+
+                    let pos = transform.position_from_point(&egui_plot::PlotPoint::new(
+                        x_vals[play_idx],
+                        y_vals[play_idx],
+                    ));
+                    painter.circle_filled(pos, 5.2_f32, slice.color);
+                    painter.circle_stroke(
+                        pos,
+                        6.4_f32,
+                        eframe::egui::Stroke::new(2.2_f32, playhead_col),
+                    );
+                    painter.circle_stroke(
+                        pos,
+                        7.8_f32,
+                        eframe::egui::Stroke::new(1.3_f32, eframe::egui::Color32::BLACK),
+                    );
+                }
+
+                // Synchronized Hover marker across compared runs
+                let hover_dist_m = view.hover_distance_m().or_else(|| {
+                    let h_ms = hover_ms?;
+                    cached
+                        .run_slices
+                        .iter()
+                        .find(|s| {
+                            s.start_idx < s.end_idx
+                                && h_ms >= s.start_utc_ms
+                                && h_ms <= s.end_utc_ms
+                        })
+                        .and_then(|s| {
+                            let ts = &timestamps_ms[s.start_idx..s.end_idx];
+                            let ds = &cached.distances_m[s.start_idx..s.end_idx];
+                            interpolate_distance_at_ms_xy(ts, ds, h_ms)
+                        })
+                        .or_else(|| {
+                            cached
+                                .ref_distance_lookup
+                                .as_ref()
+                                .and_then(|(ts, ds)| interpolate_distance_at_ms_xy(ts, ds, h_ms))
+                        })
+                });
+                if let Some(d_hover) = hover_dist_m {
+                    for slice in &cached.run_slices {
+                        if slice.start_idx >= slice.end_idx {
+                            continue;
+                        }
+                        let slice_ds = &cached.distances_m[slice.start_idx..slice.end_idx];
+                        let local_h_idx = slice_ds
+                            .partition_point(|&d| d <= d_hover)
+                            .saturating_sub(1)
+                            .min(slice_ds.len() - 1);
+                        let h_idx = slice.start_idx + local_h_idx;
+                        let pos = transform.position_from_point(&egui_plot::PlotPoint::new(
+                            x_vals[h_idx],
+                            y_vals[h_idx],
+                        ));
+                        painter.circle_filled(pos, 4.8_f32, slice.color);
+                        painter.circle_stroke(
+                            pos,
+                            6.0_f32,
+                            eframe::egui::Stroke::new(2.0_f32, hover_col),
+                        );
+                        painter.circle_stroke(
+                            pos,
+                            7.2_f32,
+                            eframe::egui::Stroke::new(1.2_f32, eframe::egui::Color32::WHITE),
+                        );
+                    }
+                }
+            } else if !timestamps_ms.is_empty() {
+                // Single-run comet trail & high-contrast Playhead bullseye
                 let hi = timestamps_ms.partition_point(|&t| t <= setpoint_ms);
-                if lo < hi {
-                    let comet_screen: Vec<eframe::egui::Pos2> = (lo..hi)
+                let play_idx = hi.saturating_sub(1).min(timestamps_ms.len() - 1);
+                let play_t = timestamps_ms[play_idx];
+                let trail_start = play_t.saturating_sub(COMET_TRAIL_MS);
+                let lo = timestamps_ms.partition_point(|&t| t < trail_start);
+                let trail_hi = (play_idx + 1).min(timestamps_ms.len());
+                if lo < trail_hi {
+                    let comet_screen: Vec<eframe::egui::Pos2> = (lo..trail_hi)
                         .map(|i| {
                             transform.position_from_point(&egui_plot::PlotPoint::new(
                                 x_vals[i], y_vals[i],
@@ -1054,29 +1247,52 @@ impl XYScatter {
                     }
                 }
 
-                // Playhead marker
-                if hi > 0 {
-                    let play_idx = (hi - 1).min(timestamps_ms.len() - 1);
-                    let pos = transform.position_from_point(&egui_plot::PlotPoint::new(
-                        x_vals[play_idx],
-                        y_vals[play_idx],
-                    ));
-                    painter.circle_filled(pos, 5.8_f32, playhead_col);
-                }
-            }
+                let pos = transform.position_from_point(&egui_plot::PlotPoint::new(
+                    x_vals[play_idx],
+                    y_vals[play_idx],
+                ));
+                painter.circle_filled(pos, 5.8_f32, playhead_col);
+                painter.circle_stroke(
+                    pos,
+                    5.8_f32,
+                    eframe::egui::Stroke::new(1.8_f32, eframe::egui::Color32::BLACK),
+                );
+                painter.circle_stroke(
+                    pos,
+                    7.2_f32,
+                    eframe::egui::Stroke::new(1.3_f32, eframe::egui::Color32::WHITE),
+                );
 
-            // Synchronized Hover Crosshair marker
-            if let Some(h_ms) = hover_ms
-                && !timestamps_ms.is_empty()
-            {
-                let h_pos = timestamps_ms.partition_point(|&t| t <= h_ms);
-                if h_pos > 0 {
-                    let h_idx = (h_pos - 1).min(timestamps_ms.len() - 1);
+                // Synchronized Hover Crosshair marker
+                let h_idx_opt = if let Some(d_hover) = view.hover_distance_m()
+                    && !cached.distances_m.is_empty()
+                {
+                    Some(
+                        cached
+                            .distances_m
+                            .partition_point(|&d| d <= d_hover)
+                            .saturating_sub(1)
+                            .min(cached.distances_m.len() - 1),
+                    )
+                } else {
+                    hover_ms.map(|h_ms| {
+                        timestamps_ms
+                            .partition_point(|&t| t <= h_ms)
+                            .saturating_sub(1)
+                            .min(timestamps_ms.len() - 1)
+                    })
+                };
+                if let Some(h_idx) = h_idx_opt {
                     let pos = transform.position_from_point(&egui_plot::PlotPoint::new(
                         x_vals[h_idx],
                         y_vals[h_idx],
                     ));
-                    painter.circle_filled(pos, 6.2_f32, hover_col);
+                    painter.circle_filled(pos, 5.6_f32, hover_col);
+                    painter.circle_stroke(
+                        pos,
+                        6.8_f32,
+                        eframe::egui::Stroke::new(1.5_f32, eframe::egui::Color32::WHITE),
+                    );
                 }
             }
 
@@ -1401,6 +1617,87 @@ pub fn scalar_to_color(t: f32) -> eframe::egui::Color32 {
         (255.0, 215.0 * (1.0 - u) + 55.0 * u, 50.0 * u)
     };
     eframe::egui::Color32::from_rgb(r as u8, g as u8, b as u8)
+}
+
+fn interpolate_distance_at_ms_xy(
+    timestamps_ms: &[i64],
+    distances_m: &[f64],
+    target_ms: i64,
+) -> Option<f64> {
+    if timestamps_ms.is_empty() || timestamps_ms.len() != distances_m.len() {
+        return None;
+    }
+    let idx = timestamps_ms.partition_point(|&t| t <= target_ms);
+    if idx == 0 {
+        return distances_m.first().copied();
+    }
+    if idx >= timestamps_ms.len() {
+        return distances_m.last().copied();
+    }
+    let t0 = timestamps_ms[idx - 1];
+    let t1 = timestamps_ms[idx];
+    let d0 = distances_m[idx - 1];
+    let d1 = distances_m[idx];
+    if t1 <= t0 {
+        return Some(d1);
+    }
+    let alpha = ((target_ms - t0) as f64 / (t1 - t0) as f64).clamp(0.0, 1.0);
+    Some(d0 + alpha * (d1 - d0))
+}
+
+fn interpolate_ms_at_distance_xy(
+    timestamps_ms: &[i64],
+    distances_m: &[f64],
+    target_d: f64,
+) -> Option<i64> {
+    if timestamps_ms.is_empty() || timestamps_ms.len() != distances_m.len() {
+        return None;
+    }
+    let idx = distances_m.partition_point(|&d| d <= target_d);
+    if idx == 0 {
+        return timestamps_ms.first().copied();
+    }
+    if idx >= distances_m.len() {
+        return timestamps_ms.last().copied();
+    }
+    let d0 = distances_m[idx - 1];
+    let d1 = distances_m[idx];
+    let t0 = timestamps_ms[idx - 1];
+    let t1 = timestamps_ms[idx];
+    if (d1 - d0).abs() < 1e-9 {
+        return Some(t1);
+    }
+    let alpha = ((target_d - d0) / (d1 - d0)).clamp(0.0, 1.0);
+    Some(t0 + (((t1 - t0) as f64) * alpha).round() as i64)
+}
+
+fn compute_scatter_distances(
+    view: &workspace_view::WorkspaceDataView<'_>,
+    range: std::ops::RangeInclusive<i64>,
+    resolution: daqcore::router::Resolution,
+    sample_timestamps_ms: &[i64],
+) -> (Vec<i64>, Vec<f64>, Vec<f64>) {
+    let mut spd_dist =
+        view.query_signal_vs_distance("vd.speed_mps", "vd.speed_mps", range.clone(), resolution);
+    if spd_dist.distances_m.is_empty() {
+        spd_dist = view.query_signal_vs_distance(
+            "gps_speed_heading.gps_speed",
+            "gps_speed_heading.gps_speed",
+            range.clone(),
+            resolution,
+        );
+    }
+    let lookup_ts = spd_dist.timestamps_ms;
+    let lookup_ds = spd_dist.distances_m;
+    let start_ms = *range.start();
+    let sample_dists: Vec<f64> = sample_timestamps_ms
+        .iter()
+        .map(|&t| {
+            interpolate_distance_at_ms_xy(&lookup_ts, &lookup_ds, t)
+                .unwrap_or_else(|| ((t - start_ms).max(0) as f64) / 1000.0)
+        })
+        .collect();
+    (lookup_ts, lookup_ds, sample_dists)
 }
 
 #[allow(clippy::too_many_arguments)]

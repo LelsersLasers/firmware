@@ -81,8 +81,11 @@ impl<'a> WorkspaceDataView<'a> {
     }
 
     /// Update the synchronized hover timestamp from an interactive plot pane.
+    /// Clears any stale `hover_distance_m` from a previous frame unless the caller
+    /// subsequently sets an explicit distance via [`Self::set_hover_distance_m`].
     pub fn set_hover_utc_ms(&self, utc_ms: Option<i64>) {
         self.hover_utc_ms.set(utc_ms);
+        self.hover_distance_m.set(None);
         if utc_ms.is_some() {
             self.hover_touched.set(true);
         }

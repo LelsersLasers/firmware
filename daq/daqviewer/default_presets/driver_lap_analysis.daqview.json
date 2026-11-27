@@ -66,7 +66,7 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.56, 0.44],
+        "shares": [0.52, 0.48],
         "children": [
           {
             "type": "pane",
@@ -75,71 +75,84 @@
             "filter_mode": "laps_only"
           },
           {
-            "type": "tabs",
-            "active": 0,
+            "type": "linear",
+            "dir": "horizontal",
+            "shares": [0.50, 0.50],
             "children": [
               {
-                "type": "pane",
-                "widget": "gps_plot",
-                "title": "GPS Track: Speed",
-                "color_signal": "vd.speed_mps",
-                "max_distance_meters": 500.0
+                "type": "tabs",
+                "active": 0,
+                "children": [
+                  {
+                    "type": "pane",
+                    "widget": "gps_plot",
+                    "title": "GPS Track: Speed",
+                    "color_signal": "vd.speed_mps",
+                    "max_distance_meters": 500.0
+                  },
+                  {
+                    "type": "pane",
+                    "widget": "gps_plot",
+                    "title": "GPS Track: Ax",
+                    "color_signal": "IMU_acceleration.X_axis",
+                    "max_distance_meters": 500.0
+                  },
+                  {
+                    "type": "pane",
+                    "widget": "gps_plot",
+                    "title": "GPS Track: Ay",
+                    "color_signal": "IMU_acceleration.Y_axis",
+                    "max_distance_meters": 500.0
+                  }
+                ]
               },
               {
-                "type": "pane",
-                "widget": "gps_plot",
-                "title": "GPS Track: Ax",
-                "color_signal": "IMU_acceleration.X_axis",
-                "max_distance_meters": 500.0
-              },
-              {
-                "type": "pane",
-                "widget": "gps_plot",
-                "title": "GPS Track: Ay",
-                "color_signal": "IMU_acceleration.Y_axis",
-                "max_distance_meters": 500.0
-              },
-              {
-                "type": "pane",
-                "widget": "xy_scatter",
-                "title": "G-G Diagram (Compare)",
-                "x_signal": "IMU_acceleration.Y_axis",
-                "y_signal": "IMU_acceleration.X_axis",
-                "z_color_signal": "vd.speed_mps",
-                "equal_aspect": true,
-                "show_g_rings": true,
-                "color_by_run": true
-              },
-              {
-                "type": "pane",
-                "widget": "xy_scatter",
-                "title": "Ay vs Speed",
-                "x_signal": "vd.speed_mps",
-                "y_signal": "IMU_acceleration.Y_axis",
-                "z_color_signal": "IMU_acceleration.X_axis",
-                "equal_aspect": false,
-                "show_g_rings": false,
-                "color_by_run": true
-              },
-              {
-                "type": "pane",
-                "widget": "xy_scatter",
-                "title": "Ax vs Speed",
-                "x_signal": "vd.speed_mps",
-                "y_signal": "IMU_acceleration.X_axis",
-                "z_color_signal": "IMU_acceleration.Y_axis",
-                "equal_aspect": false,
-                "show_g_rings": false,
-                "color_by_run": true
-              },
-              {
-                "type": "pane",
-                "widget": "histogram",
-                "title": "Speed Distribution",
-                "signal_id": "vd.speed_mps",
-                "bin_count": 24,
-                "percent_mode": true,
-                "symmetric_zero": false
+                "type": "tabs",
+                "active": 0,
+                "children": [
+                  {
+                    "type": "pane",
+                    "widget": "xy_scatter",
+                    "title": "G-G Diagram (Compare)",
+                    "x_signal": "IMU_acceleration.Y_axis",
+                    "y_signal": "IMU_acceleration.X_axis",
+                    "z_color_signal": "vd.speed_mps",
+                    "equal_aspect": true,
+                    "show_g_rings": true,
+                    "color_by_run": true
+                  },
+                  {
+                    "type": "pane",
+                    "widget": "xy_scatter",
+                    "title": "Ay vs Speed",
+                    "x_signal": "vd.speed_mps",
+                    "y_signal": "IMU_acceleration.Y_axis",
+                    "z_color_signal": "IMU_acceleration.X_axis",
+                    "equal_aspect": false,
+                    "show_g_rings": false,
+                    "color_by_run": true
+                  },
+                  {
+                    "type": "pane",
+                    "widget": "xy_scatter",
+                    "title": "Ax vs Speed",
+                    "x_signal": "vd.speed_mps",
+                    "y_signal": "IMU_acceleration.X_axis",
+                    "z_color_signal": "IMU_acceleration.Y_axis",
+                    "equal_aspect": false,
+                    "show_g_rings": false,
+                    "color_by_run": true
+                  },
+                  {
+                    "type": "pane",
+                    "widget": "histogram",
+                    "title": "Speed Distribution",
+                    "signal_id": "vd.speed_mps",
+                    "bin_count": 24,
+                    "percent_mode": true,
+                    "symmetric_zero": false
+                  }
+                ]
               }
             ]
           }
