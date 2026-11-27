@@ -2,7 +2,7 @@
   "id": "aero_ride_height",
   "schema_version": 1,
   "name": "Aerodynamics — Ride Height, Heave, Pitch & Coastdown",
-  "description": "Aerodynamics validation workspace: Front/Rear Heave and Pitch vs Speed with quadratic v^2 fits, Straight-Line Coastdown decel filter, estimated Downforce/Drag/CdA, Speed Distribution histogram, and Track Map.",
+  "description": "Aerodynamics validation workspace: Front/Rear Heave and Pitch vs Speed with quadratic v^2 fits, Straight-Line Coastdown decel filter, modeled Downforce & Drag, Speed Distribution histogram, and Track Map.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
@@ -57,7 +57,7 @@
                 "title": "Coastdown Decel vs Speed (Filtered)",
                 "x_signal": "vd.speed_mps",
                 "y_signal": "vd.ax_filt_g",
-                "z_color_signal": "aero.est_cda",
+                "z_color_signal": "powertrain.total_actual_torque_nm",
                 "equal_aspect": false,
                 "show_g_rings": false,
                 "fit_mode": "quadratic",
@@ -85,12 +85,13 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Estimated Aero Downforce, Drag & CdA vs Time",
+                "title": "Modeled Aero Downforce & Drag vs Time",
                 "x_mode": "utc_time",
                 "channels": [
                   { "signal_id": "aero.downforce_n" },
+                  { "signal_id": "aero.downforce_front_n" },
+                  { "signal_id": "aero.downforce_rear_n" },
                   { "signal_id": "aero.drag_n" },
-                  { "signal_id": "aero.est_cda" },
                   { "signal_id": "vd.speed_mps" }
                 ]
               }

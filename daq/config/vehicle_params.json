@@ -4,7 +4,7 @@
     {
       "id": "PER26",
       "name": "PER26 (4WD AMK EV)",
-      "description": "Purdue Electric Racing PER26 vehicle parameters used for derived VD, tire load transfer, aero, braking, and EV energy calculations.",
+      "description": "Purdue Electric Racing PER26 vehicle parameters grounded in PER26 firmware, CAN telemetry calibration, and PER physics models.",
       "params": {
         "mass_kg": {
           "value": 280.0,
@@ -42,6 +42,12 @@
           "label": "Center of Gravity Height",
           "group": "Mass & Geometry"
         },
+        "imu_accel_sign": {
+          "value": -1.0,
+          "unit": "sign",
+          "label": "IMU Accel Polarity (-1 PER26 Izze, +1 ISO)",
+          "group": "Sensors & Calibration"
+        },
         "lltd_front_frac": {
           "value": 0.50,
           "unit": "ratio",
@@ -49,45 +55,45 @@
           "group": "Suspension & Kinematics"
         },
         "steering_ratio": {
-          "value": 4.5,
+          "value": 7.7,
           "unit": "ratio",
           "label": "Steering Ratio (SWA / Road Wheel)",
           "group": "Suspension & Kinematics"
         },
         "mr_front": {
-          "value": 1.0,
+          "value": 1.05,
           "unit": "ratio",
-          "label": "Front Wheel-to-Shockpot Motion Ratio",
+          "label": "Front Shock-to-Wheel Motion Ratio (dL/dz)",
           "group": "Suspension & Kinematics"
         },
         "mr_rear": {
-          "value": 1.0,
+          "value": 1.05,
           "unit": "ratio",
-          "label": "Rear Wheel-to-Shockpot Motion Ratio",
+          "label": "Rear Shock-to-Wheel Motion Ratio (dL/dz)",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_fl_mm": {
-          "value": 195.0,
+          "value": 188.0,
           "unit": "mm",
-          "label": "Front-Left Static Shockpot Zero",
+          "label": "Front-Left Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_fr_mm": {
-          "value": 195.0,
+          "value": 186.0,
           "unit": "mm",
-          "label": "Front-Right Static Shockpot Zero",
+          "label": "Front-Right Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_rl_mm": {
-          "value": 193.0,
+          "value": 187.5,
           "unit": "mm",
-          "label": "Rear-Left Static Shockpot Zero",
+          "label": "Rear-Left Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_rr_mm": {
-          "value": 193.0,
+          "value": 187.5,
           "unit": "mm",
-          "label": "Rear-Right Static Shockpot Zero",
+          "label": "Rear-Right Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "static_rh_front_mm": {
@@ -126,14 +132,8 @@
           "label": "Aero Front Center of Pressure Share",
           "group": "Aerodynamics"
         },
-        "aero_cop_z_m": {
-          "value": 0.55,
-          "unit": "m",
-          "label": "Aero Drag Center of Pressure Height",
-          "group": "Aerodynamics"
-        },
         "air_density_kg_m3": {
-          "value": 1.20,
+          "value": 1.225,
           "unit": "kg/m^3",
           "label": "Ambient Air Density (rho)",
           "group": "Aerodynamics"
@@ -156,84 +156,60 @@
           "label": "AMK Motor Nominal Torque (100%)",
           "group": "Powertrain & Pack"
         },
-        "drivetrain_eff": {
-          "value": 0.95,
-          "unit": "ratio",
-          "label": "Mechanical Drivetrain Efficiency",
-          "group": "Powertrain & Pack"
-        },
         "pack_usable_kwh": {
           "value": 6.5,
           "unit": "kWh",
           "label": "Usable Accumulator Energy",
           "group": "Powertrain & Pack"
-        },
-        "pack_nom_ah": {
-          "value": 14.0,
-          "unit": "Ah",
-          "label": "Nominal Pack Capacity",
-          "group": "Powertrain & Pack"
-        },
-        "brake_gain_n_per_psi": {
-          "value": 4.5,
-          "unit": "N/psi",
-          "label": "Total Hydraulic Brake Force Gain",
-          "group": "Brakes"
-        },
-        "brake_bias_front_frac": {
-          "value": 0.65,
-          "unit": "ratio",
-          "label": "Front Hydraulic Brake Bias Fraction",
-          "group": "Brakes"
-        },
-        "crr": {
-          "value": 0.015,
-          "unit": "ratio",
-          "label": "Tire Rolling Resistance Coefficient (Crr)",
-          "group": "Mass & Geometry"
         }
       }
     },
     {
       "id": "PER27",
       "name": "PER27 (4WD AMK EV)",
-      "description": "Purdue Electric Racing PER27 baseline profile (inherits PER26 defaults until updated with PER27 measurements).",
+      "description": "Purdue Electric Racing PER27 parameters sourced directly from modeling-and-simulation (PER27, AE27, DT27, PER27_WHEEL, kinematics_table.npz).",
       "params": {
         "mass_kg": {
-          "value": 270.0,
+          "value": 265.0,
           "unit": "kg",
           "label": "Total Mass (Car + Driver)",
           "group": "Mass & Geometry"
         },
         "static_front_weight_frac": {
-          "value": 0.48,
+          "value": 0.46,
           "unit": "ratio",
           "label": "Static Front Weight Fraction",
           "group": "Mass & Geometry"
         },
         "wheelbase_m": {
-          "value": 1.53,
+          "value": 1.525,
           "unit": "m",
           "label": "Wheelbase",
           "group": "Mass & Geometry"
         },
         "track_front_m": {
-          "value": 1.298,
+          "value": 1.250,
           "unit": "m",
           "label": "Front Track Width",
           "group": "Mass & Geometry"
         },
         "track_rear_m": {
-          "value": 1.242,
+          "value": 1.250,
           "unit": "m",
           "label": "Rear Track Width",
           "group": "Mass & Geometry"
         },
         "cg_height_m": {
-          "value": 0.27,
+          "value": 0.271,
           "unit": "m",
           "label": "Center of Gravity Height",
           "group": "Mass & Geometry"
+        },
+        "imu_accel_sign": {
+          "value": 1.0,
+          "unit": "sign",
+          "label": "IMU Accel Polarity (-1 PER26 Izze, +1 ISO)",
+          "group": "Sensors & Calibration"
         },
         "lltd_front_frac": {
           "value": 0.50,
@@ -242,45 +218,45 @@
           "group": "Suspension & Kinematics"
         },
         "steering_ratio": {
-          "value": 4.5,
+          "value": 7.7,
           "unit": "ratio",
           "label": "Steering Ratio (SWA / Road Wheel)",
           "group": "Suspension & Kinematics"
         },
         "mr_front": {
-          "value": 1.0,
+          "value": 1.04,
           "unit": "ratio",
-          "label": "Front Wheel-to-Shockpot Motion Ratio",
+          "label": "Front Shock-to-Wheel Motion Ratio (dL/dz)",
           "group": "Suspension & Kinematics"
         },
         "mr_rear": {
-          "value": 1.0,
+          "value": 1.02,
           "unit": "ratio",
-          "label": "Rear Wheel-to-Shockpot Motion Ratio",
+          "label": "Rear Shock-to-Wheel Motion Ratio (dL/dz)",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_fl_mm": {
-          "value": 195.0,
+          "value": 187.3,
           "unit": "mm",
-          "label": "Front-Left Static Shockpot Zero",
+          "label": "Front-Left Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_fr_mm": {
-          "value": 195.0,
+          "value": 187.3,
           "unit": "mm",
-          "label": "Front-Right Static Shockpot Zero",
+          "label": "Front-Right Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_rl_mm": {
-          "value": 193.0,
+          "value": 185.6,
           "unit": "mm",
-          "label": "Rear-Left Static Shockpot Zero",
+          "label": "Rear-Left Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "shock_zero_rr_mm": {
-          "value": 193.0,
+          "value": 185.6,
           "unit": "mm",
-          "label": "Rear-Right Static Shockpot Zero",
+          "label": "Rear-Right Static Shock Length",
           "group": "Suspension & Kinematics"
         },
         "static_rh_front_mm": {
@@ -302,45 +278,39 @@
           "group": "Suspension & Kinematics"
         },
         "aero_cla": {
-          "value": 3.5,
+          "value": 4.5,
           "unit": "m^2",
           "label": "Aero Downforce Area (Cl*A)",
           "group": "Aerodynamics"
         },
         "aero_cda": {
-          "value": 1.2,
+          "value": 1.5,
           "unit": "m^2",
           "label": "Aero Drag Area (Cd*A)",
           "group": "Aerodynamics"
         },
         "aero_cop_front_frac": {
-          "value": 0.45,
+          "value": 0.503,
           "unit": "ratio",
           "label": "Aero Front Center of Pressure Share",
           "group": "Aerodynamics"
         },
-        "aero_cop_z_m": {
-          "value": 0.55,
-          "unit": "m",
-          "label": "Aero Drag Center of Pressure Height",
-          "group": "Aerodynamics"
-        },
         "air_density_kg_m3": {
-          "value": 1.20,
+          "value": 1.225,
           "unit": "kg/m^3",
           "label": "Ambient Air Density (rho)",
           "group": "Aerodynamics"
         },
         "gear_ratio": {
-          "value": 12.51,
+          "value": 13.0,
           "unit": "ratio",
           "label": "Final Drive Gear Ratio",
           "group": "Powertrain & Pack"
         },
         "wheel_radius_m": {
-          "value": 0.2032,
+          "value": 0.200,
           "unit": "m",
-          "label": "Loaded Wheel Radius (8 in)",
+          "label": "Loaded Wheel Radius",
           "group": "Powertrain & Pack"
         },
         "amk_nominal_torque_nm": {
@@ -349,41 +319,11 @@
           "label": "AMK Motor Nominal Torque (100%)",
           "group": "Powertrain & Pack"
         },
-        "drivetrain_eff": {
-          "value": 0.95,
-          "unit": "ratio",
-          "label": "Mechanical Drivetrain Efficiency",
-          "group": "Powertrain & Pack"
-        },
         "pack_usable_kwh": {
           "value": 6.5,
           "unit": "kWh",
           "label": "Usable Accumulator Energy",
           "group": "Powertrain & Pack"
-        },
-        "pack_nom_ah": {
-          "value": 14.0,
-          "unit": "Ah",
-          "label": "Nominal Pack Capacity",
-          "group": "Powertrain & Pack"
-        },
-        "brake_gain_n_per_psi": {
-          "value": 4.5,
-          "unit": "N/psi",
-          "label": "Total Hydraulic Brake Force Gain",
-          "group": "Brakes"
-        },
-        "brake_bias_front_frac": {
-          "value": 0.65,
-          "unit": "ratio",
-          "label": "Front Hydraulic Brake Bias Fraction",
-          "group": "Brakes"
-        },
-        "crr": {
-          "value": 0.015,
-          "unit": "ratio",
-          "label": "Tire Rolling Resistance Coefficient (Crr)",
-          "group": "Mass & Geometry"
         }
       }
     }

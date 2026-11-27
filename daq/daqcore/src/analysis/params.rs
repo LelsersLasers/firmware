@@ -190,11 +190,17 @@ mod tests {
         assert_eq!(vp.active_profile, "PER26");
         assert_eq!(vp.get_value("param.gear_ratio"), Some(12.51));
         assert_eq!(vp.get_value("amk_nominal_torque_nm"), Some(9.8));
+        assert_eq!(vp.get_value("mr_front"), Some(1.05));
+        assert_eq!(vp.get_value("imu_accel_sign"), Some(-1.0));
+        assert_eq!(vp.get_value("drivetrain_eff"), None);
         assert!(vp.set_value("param.mass_kg", 295.0));
         assert_eq!(vp.get_value("mass_kg"), Some(295.0));
         assert!(vp.reset_active_to_builtin());
         assert_eq!(vp.get_value("mass_kg"), Some(280.0));
         assert!(vp.set_active_profile("PER27"));
-        assert_eq!(vp.get_value("mass_kg"), Some(270.0));
+        assert_eq!(vp.get_value("mass_kg"), Some(265.0));
+        assert_eq!(vp.get_value("gear_ratio"), Some(13.0));
+        assert_eq!(vp.get_value("aero_cla"), Some(4.5));
+        assert_eq!(vp.get_value("mr_front"), Some(1.04));
     }
 }

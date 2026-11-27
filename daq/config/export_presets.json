@@ -200,7 +200,6 @@
         "main_module_fault_sync.*",
         "dashboard_fault_sync.*",
         "torque_vector_fault_sync.*",
-        "vd.understeer_gradient",
         "vd.understeer_deg",
         "vd.chassis_beta_deg",
         "vd.slip_vel_*",

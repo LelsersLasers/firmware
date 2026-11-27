@@ -134,25 +134,25 @@
     },
     {
       "id": "powertrain.mech_power_fr_kw",
-      "label": "Front-Right mechanical power (kW)",
+      "label": "Front-Right mechanical shaft power (kW)",
       "expression": "powertrain.torque_fr_nm * (INVA_CRIT.AMK_ActualSpeed * 0.10471975512) / 1000.0",
       "unit": "kW"
     },
     {
       "id": "powertrain.mech_power_fl_kw",
-      "label": "Front-Left mechanical power (kW)",
+      "label": "Front-Left mechanical shaft power (kW)",
       "expression": "powertrain.torque_fl_nm * (INVB_CRIT.AMK_ActualSpeed * 0.10471975512) / 1000.0",
       "unit": "kW"
     },
     {
       "id": "powertrain.mech_power_rl_kw",
-      "label": "Rear-Left mechanical power (kW)",
+      "label": "Rear-Left mechanical shaft power (kW)",
       "expression": "powertrain.torque_rl_nm * (INVC_CRIT.AMK_ActualSpeed * 0.10471975512) / 1000.0",
       "unit": "kW"
     },
     {
       "id": "powertrain.mech_power_rr_kw",
-      "label": "Rear-Right mechanical power (kW)",
+      "label": "Rear-Right mechanical shaft power (kW)",
       "expression": "powertrain.torque_rr_nm * (INVD_CRIT.AMK_ActualSpeed * 0.10471975512) / 1000.0",
       "unit": "kW"
     },
@@ -164,13 +164,13 @@
     },
     {
       "id": "powertrain.efficiency_pct",
-      "label": "Powertrain electrical-to-mechanical efficiency (%)",
+      "label": "Measured DC-to-shaft powertrain efficiency (%)",
       "expression": "ifelse(battery.power_kw > 2.0, clamp(100.0 * powertrain.total_mech_power_kw / battery.power_kw, 0.0, 100.0), ifelse(powertrain.total_mech_power_kw < -2.0, clamp(100.0 * battery.power_kw / powertrain.total_mech_power_kw, 0.0, 100.0), 0.0))",
       "unit": "%"
     },
     {
       "id": "powertrain.heat_loss_kw",
-      "label": "Estimated inverter + motor heat loss |P_dc - P_mech| (kW)",
+      "label": "Inverter + motor heat dissipation |P_dc - P_mech| (kW)",
       "expression": "abs(battery.power_kw - powertrain.total_mech_power_kw)",
       "unit": "kW"
     },
@@ -188,37 +188,37 @@
     },
     {
       "id": "vd.wheel_speed_avg_rpm",
-      "label": "Average motor/wheel shaft speed (rpm)",
+      "label": "Average motor shaft speed (rpm)",
       "expression": "(coalesce(motor_speeds.front_left, wheel_speeds.front_left, INVB_CRIT.AMK_ActualSpeed) + coalesce(motor_speeds.front_right, wheel_speeds.front_right, INVA_CRIT.AMK_ActualSpeed) + coalesce(motor_speeds.rear_left, wheel_speeds.rear_left, INVC_CRIT.AMK_ActualSpeed) + coalesce(motor_speeds.rear_right, wheel_speeds.rear_right, INVD_CRIT.AMK_ActualSpeed)) / 4.0",
       "unit": "rpm"
     },
     {
       "id": "vd.wheel_speed_fl_mps",
-      "label": "Front-Left wheel linear speed (m/s)",
+      "label": "Front-Left wheel surface speed R*w (m/s)",
       "expression": "(coalesce(motor_speeds.front_left, wheel_speeds.front_left, INVB_CRIT.AMK_ActualSpeed) / param.gear_ratio) * 0.10471975512 * param.wheel_radius_m",
       "unit": "m/s"
     },
     {
       "id": "vd.wheel_speed_fr_mps",
-      "label": "Front-Right wheel linear speed (m/s)",
+      "label": "Front-Right wheel surface speed R*w (m/s)",
       "expression": "(coalesce(motor_speeds.front_right, wheel_speeds.front_right, INVA_CRIT.AMK_ActualSpeed) / param.gear_ratio) * 0.10471975512 * param.wheel_radius_m",
       "unit": "m/s"
     },
     {
       "id": "vd.wheel_speed_rl_mps",
-      "label": "Rear-Left wheel linear speed (m/s)",
+      "label": "Rear-Left wheel surface speed R*w (m/s)",
       "expression": "(coalesce(motor_speeds.rear_left, wheel_speeds.rear_left, INVC_CRIT.AMK_ActualSpeed) / param.gear_ratio) * 0.10471975512 * param.wheel_radius_m",
       "unit": "m/s"
     },
     {
       "id": "vd.wheel_speed_rr_mps",
-      "label": "Rear-Right wheel linear speed (m/s)",
+      "label": "Rear-Right wheel surface speed R*w (m/s)",
       "expression": "(coalesce(motor_speeds.rear_right, wheel_speeds.rear_right, INVD_CRIT.AMK_ActualSpeed) / param.gear_ratio) * 0.10471975512 * param.wheel_radius_m",
       "unit": "m/s"
     },
     {
       "id": "vd.wheel_speed_avg_mps",
-      "label": "Average 4-wheel linear speed (m/s)",
+      "label": "Average 4-wheel surface speed (m/s)",
       "expression": "(vd.wheel_speed_fl_mps + vd.wheel_speed_fr_mps + vd.wheel_speed_rl_mps + vd.wheel_speed_rr_mps) / 4.0",
       "unit": "m/s"
     },
@@ -236,67 +236,67 @@
     },
     {
       "id": "vd.slip_vel_fl_mps",
-      "label": "Front-Left tire slip velocity (v_wheel - v_gps, m/s)",
+      "label": "Front-Left tire slip velocity (R*w - v, m/s)",
       "expression": "vd.wheel_speed_fl_mps - vd.speed_mps",
       "unit": "m/s"
     },
     {
       "id": "vd.slip_vel_fr_mps",
-      "label": "Front-Right tire slip velocity (v_wheel - v_gps, m/s)",
+      "label": "Front-Right tire slip velocity (R*w - v, m/s)",
       "expression": "vd.wheel_speed_fr_mps - vd.speed_mps",
       "unit": "m/s"
     },
     {
       "id": "vd.slip_vel_rl_mps",
-      "label": "Rear-Left tire slip velocity (v_wheel - v_gps, m/s)",
+      "label": "Rear-Left tire slip velocity (R*w - v, m/s)",
       "expression": "vd.wheel_speed_rl_mps - vd.speed_mps",
       "unit": "m/s"
     },
     {
       "id": "vd.slip_vel_rr_mps",
-      "label": "Rear-Right tire slip velocity (v_wheel - v_gps, m/s)",
+      "label": "Rear-Right tire slip velocity (R*w - v, m/s)",
       "expression": "vd.wheel_speed_rr_mps - vd.speed_mps",
       "unit": "m/s"
     },
     {
       "id": "vd.slip_ratio_fl_pct",
-      "label": "Front-Left tire longitudinal slip ratio (%)",
-      "expression": "ifelse(vd.speed_mps > 1.5, clamp(100.0 * vd.slip_vel_fl_mps / vd.speed_mps, -100.0, 100.0), 0.0)",
+      "label": "Front-Left longitudinal slip ratio kappa (14-DOF def, %)",
+      "expression": "ifelse(max(abs(vd.speed_mps), abs(vd.wheel_speed_fl_mps)) > 0.5, 100.0 * vd.slip_vel_fl_mps / max(max(abs(vd.speed_mps), abs(vd.wheel_speed_fl_mps)), 0.1), 0.0)",
       "unit": "%"
     },
     {
       "id": "vd.slip_ratio_fr_pct",
-      "label": "Front-Right tire longitudinal slip ratio (%)",
-      "expression": "ifelse(vd.speed_mps > 1.5, clamp(100.0 * vd.slip_vel_fr_mps / vd.speed_mps, -100.0, 100.0), 0.0)",
+      "label": "Front-Right longitudinal slip ratio kappa (14-DOF def, %)",
+      "expression": "ifelse(max(abs(vd.speed_mps), abs(vd.wheel_speed_fr_mps)) > 0.5, 100.0 * vd.slip_vel_fr_mps / max(max(abs(vd.speed_mps), abs(vd.wheel_speed_fr_mps)), 0.1), 0.0)",
       "unit": "%"
     },
     {
       "id": "vd.slip_ratio_rl_pct",
-      "label": "Rear-Left tire longitudinal slip ratio (%)",
-      "expression": "ifelse(vd.speed_mps > 1.5, clamp(100.0 * vd.slip_vel_rl_mps / vd.speed_mps, -100.0, 100.0), 0.0)",
+      "label": "Rear-Left longitudinal slip ratio kappa (14-DOF def, %)",
+      "expression": "ifelse(max(abs(vd.speed_mps), abs(vd.wheel_speed_rl_mps)) > 0.5, 100.0 * vd.slip_vel_rl_mps / max(max(abs(vd.speed_mps), abs(vd.wheel_speed_rl_mps)), 0.1), 0.0)",
       "unit": "%"
     },
     {
       "id": "vd.slip_ratio_rr_pct",
-      "label": "Rear-Right tire longitudinal slip ratio (%)",
-      "expression": "ifelse(vd.speed_mps > 1.5, clamp(100.0 * vd.slip_vel_rr_mps / vd.speed_mps, -100.0, 100.0), 0.0)",
+      "label": "Rear-Right longitudinal slip ratio kappa (14-DOF def, %)",
+      "expression": "ifelse(max(abs(vd.speed_mps), abs(vd.wheel_speed_rr_mps)) > 0.5, 100.0 * vd.slip_vel_rr_mps / max(max(abs(vd.speed_mps), abs(vd.wheel_speed_rr_mps)), 0.1), 0.0)",
       "unit": "%"
     },
     {
       "id": "vd.ax_filt_g",
-      "label": "Zero-phase filtered longitudinal accel (5 Hz, g)",
-      "expression": "filtfilt_lowpass(IMU_acceleration.X_axis, 5.0)",
+      "label": "Filtered longitudinal accel (+accel / -brake, ISO 8855, 5 Hz, g)",
+      "expression": "filtfilt_lowpass(param.imu_accel_sign * IMU_acceleration.X_axis, 5.0)",
       "unit": "g"
     },
     {
       "id": "vd.ay_filt_g",
-      "label": "Zero-phase filtered lateral accel (5 Hz, g)",
-      "expression": "filtfilt_lowpass(IMU_acceleration.Y_axis, 5.0)",
+      "label": "Filtered lateral accel (+left / -right, ISO 8855, 5 Hz, g)",
+      "expression": "filtfilt_lowpass(param.imu_accel_sign * IMU_acceleration.Y_axis, 5.0)",
       "unit": "g"
     },
     {
       "id": "vd.yaw_rate_filt_dps",
-      "label": "Zero-phase filtered yaw rate (5 Hz, deg/s)",
+      "label": "Filtered yaw rate (+CCW left, ISO 8855, 5 Hz, deg/s)",
       "expression": "filtfilt_lowpass(IMU_angular_rate.Z_axis, 5.0)",
       "unit": "deg/s"
     },
@@ -314,14 +314,14 @@
     },
     {
       "id": "vd.front_wheel_steer_deg",
-      "label": "Road-wheel average steer angle (deg)",
-      "expression": "LWS_Standard.LWS_ANGLE / param.steering_ratio",
+      "label": "Road-wheel average steer angle (SWA / steering_ratio, deg)",
+      "expression": "coalesce(LWS_Standard.LWS_ANGLE, steering_angle.angle) / param.steering_ratio",
       "unit": "deg"
     },
     {
       "id": "vd.steering_rate_dps",
       "label": "Signed steering wheel rate (deg/s)",
-      "expression": "derivative(LWS_Standard.LWS_ANGLE, 40)",
+      "expression": "derivative(coalesce(LWS_Standard.LWS_ANGLE, steering_angle.angle), 40)",
       "unit": "deg/s"
     },
     {
@@ -331,152 +331,134 @@
       "unit": "1/m"
     },
     {
-      "id": "vd.understeer_gradient",
-      "label": "Understeer angle (bicycle model, deg)",
-      "expression": "LWS_Standard.LWS_ANGLE / param.steering_ratio - (param.wheelbase_m * IMU_angular_rate.Z_axis / max(vd.speed_mps, 2.0))",
-      "unit": "deg"
-    },
-    {
       "id": "vd.understeer_deg",
-      "label": "Exact-trig understeer (+US / -OS, deg)",
-      "expression": "abs(vd.front_wheel_steer_deg) - degrees(atan(param.wheelbase_m * abs(vd.inv_turn_radius_1pm)))",
+      "label": "Oversteer / Understeer angle (+OS / -US, exact trig, deg)",
+      "expression": "ifelse(vd.speed_mps > 2.0 && abs(vd.ay_filt_g) > 0.1, degrees(atan(param.wheelbase_m * abs(vd.inv_turn_radius_1pm))) - abs(vd.front_wheel_steer_deg), 0.0)",
       "unit": "deg"
     },
     {
       "id": "vd.beta_rate_dps",
-      "label": "Chassis sideslip rate d(beta)/dt (deg/s)",
-      "expression": "vd.yaw_rate_filt_dps - degrees((vd.ay_filt_g * 9.80665) / max(vd.speed_mps, 3.0))",
+      "label": "Chassis sideslip rate d(beta)/dt (Ay/v - r, ISO 8855, deg/s)",
+      "expression": "degrees((vd.ay_filt_g * 9.80665) / max(vd.speed_mps, 3.0)) - vd.yaw_rate_filt_dps",
       "unit": "deg/s"
     },
     {
       "id": "vd.chassis_beta_deg",
-      "label": "Estimated chassis sideslip beta (straight-reset, deg)",
+      "label": "Chassis sideslip angle beta (straight-reset, ISO 8855, deg)",
       "expression": "reset_integral(vd.beta_rate_dps, (abs(vd.yaw_rate_filt_dps) < 2.0 && abs(vd.ay_filt_g) < 0.08) || vd.speed_mps < 3.0)",
       "unit": "deg"
     },
     {
       "id": "vd.slip_angle_front_deg",
-      "label": "Estimated average front tire slip angle (deg)",
-      "expression": "vd.front_wheel_steer_deg - (vd.chassis_beta_deg + degrees(atan((param.wheelbase_m * (1.0 - param.static_front_weight_frac)) * vd.inv_turn_radius_1pm)))",
+      "label": "Front axle slip angle alpha_f (rigid_corner exact trig, deg)",
+      "expression": "ifelse(vd.speed_mps > 1.5, vd.front_wheel_steer_deg - degrees(atan(tan(radians(clamp(vd.chassis_beta_deg, -45.0, 45.0))) + (param.wheelbase_m * (1.0 - param.static_front_weight_frac) * radians(vd.yaw_rate_filt_dps)) / max(vd.speed_mps, 1.0))), 0.0)",
       "unit": "deg"
     },
     {
       "id": "vd.slip_angle_rear_deg",
-      "label": "Estimated average rear tire slip angle (deg)",
-      "expression": "-(vd.chassis_beta_deg - degrees(atan((param.wheelbase_m * param.static_front_weight_frac) * vd.inv_turn_radius_1pm)))",
+      "label": "Rear axle slip angle alpha_r (rigid_corner exact trig, deg)",
+      "expression": "ifelse(vd.speed_mps > 1.5, -degrees(atan(tan(radians(clamp(vd.chassis_beta_deg, -45.0, 45.0))) - (param.wheelbase_m * param.static_front_weight_frac * radians(vd.yaw_rate_filt_dps)) / max(vd.speed_mps, 1.0))), 0.0)",
       "unit": "deg"
     },
     {
       "id": "aero.drag_n",
-      "label": "Modeled aerodynamic drag force (N)",
-      "expression": "0.5 * param.air_density_kg_m3 * param.aero_cda * (vd.speed_mps ^ 2)",
+      "label": "Aerodynamic drag force (0.5*rho*CdA*v^2, N)",
+      "expression": "0.5 * param.air_density_kg_m3 * param.aero_cda * (max(vd.speed_mps, 0.0) ^ 2)",
       "unit": "N"
     },
     {
       "id": "aero.downforce_n",
-      "label": "Modeled total aerodynamic downforce (N)",
-      "expression": "0.5 * param.air_density_kg_m3 * param.aero_cla * (vd.speed_mps ^ 2)",
+      "label": "Total aerodynamic downforce (0.5*rho*ClA*v^2, N)",
+      "expression": "0.5 * param.air_density_kg_m3 * param.aero_cla * (max(vd.speed_mps, 0.0) ^ 2)",
       "unit": "N"
     },
     {
       "id": "aero.downforce_front_n",
-      "label": "Modeled front axle downforce (N)",
+      "label": "Front axle aerodynamic downforce (N)",
       "expression": "aero.downforce_n * param.aero_cop_front_frac",
       "unit": "N"
     },
     {
       "id": "aero.downforce_rear_n",
-      "label": "Modeled rear axle downforce (N)",
+      "label": "Rear axle aerodynamic downforce (N)",
       "expression": "aero.downforce_n * (1.0 - param.aero_cop_front_frac)",
       "unit": "N"
     },
     {
-      "id": "aero.drag_load_transfer_n",
-      "label": "Aero drag longitudinal load transfer (F->R, N)",
-      "expression": "aero.drag_n * (param.aero_cop_z_m - param.cg_height_m) / param.wheelbase_m",
-      "unit": "N"
-    },
-    {
-      "id": "aero.est_cda",
-      "label": "Straight-line reverse-engineered Cd*A (m^2)",
-      "expression": "ifelse(vd.speed_mps > 10.0 && abs(vd.ay_filt_g) < 0.12 && battery.power_kw > 5.0, clamp(((battery.power_kw * 1000.0 * param.drivetrain_eff / vd.speed_mps) - param.mass_kg * (vd.ax_filt_g * 9.80665) - param.crr * (param.mass_kg * 9.80665 + aero.downforce_n)) / (0.5 * param.air_density_kg_m3 * (vd.speed_mps ^ 2)), 0.0, 4.0), 0.0)",
-      "unit": "m^2"
-    },
-    {
       "id": "vd.long_load_transfer_n",
-      "label": "Longitudinal load transfer m*Ax*h/WB + drag moment (N)",
-      "expression": "(param.mass_kg * (vd.ax_filt_g * 9.80665) * param.cg_height_m / param.wheelbase_m) + aero.drag_load_transfer_n",
+      "label": "Longitudinal load transfer ((m*Ax + F_drag)*h/WB, F->R, N)",
+      "expression": "((param.mass_kg * (vd.ax_filt_g * 9.80665) + aero.drag_n) * param.cg_height_m) / param.wheelbase_m",
       "unit": "N"
     },
     {
       "id": "vd.lat_load_transfer_front_n",
-      "label": "Front lateral load transfer per wheel (N)",
+      "label": "Front lateral load transfer per wheel (L->R on +Ay, N)",
       "expression": "param.lltd_front_frac * (param.mass_kg * (vd.ay_filt_g * 9.80665) * param.cg_height_m) / param.track_front_m",
       "unit": "N"
     },
     {
       "id": "vd.lat_load_transfer_rear_n",
-      "label": "Rear lateral load transfer per wheel (N)",
+      "label": "Rear lateral load transfer per wheel (L->R on +Ay, N)",
       "expression": "(1.0 - param.lltd_front_frac) * (param.mass_kg * (vd.ay_filt_g * 9.80665) * param.cg_height_m) / param.track_rear_m",
       "unit": "N"
     },
     {
       "id": "vd.fz_fl_n",
-      "label": "Front-Left estimated tire vertical load Fz (N)",
+      "label": "Front-Left tire vertical load Fz (quasi-static 7-DOF, N)",
       "expression": "max(0.5 * param.mass_kg * 9.80665 * param.static_front_weight_frac + 0.5 * aero.downforce_front_n - 0.5 * vd.long_load_transfer_n - vd.lat_load_transfer_front_n, 0.0)",
       "unit": "N"
     },
     {
       "id": "vd.fz_fr_n",
-      "label": "Front-Right estimated tire vertical load Fz (N)",
+      "label": "Front-Right tire vertical load Fz (quasi-static 7-DOF, N)",
       "expression": "max(0.5 * param.mass_kg * 9.80665 * param.static_front_weight_frac + 0.5 * aero.downforce_front_n - 0.5 * vd.long_load_transfer_n + vd.lat_load_transfer_front_n, 0.0)",
       "unit": "N"
     },
     {
       "id": "vd.fz_rl_n",
-      "label": "Rear-Left estimated tire vertical load Fz (N)",
+      "label": "Rear-Left tire vertical load Fz (quasi-static 7-DOF, N)",
       "expression": "max(0.5 * param.mass_kg * 9.80665 * (1.0 - param.static_front_weight_frac) + 0.5 * aero.downforce_rear_n + 0.5 * vd.long_load_transfer_n - vd.lat_load_transfer_rear_n, 0.0)",
       "unit": "N"
     },
     {
       "id": "vd.fz_rr_n",
-      "label": "Rear-Right estimated tire vertical load Fz (N)",
+      "label": "Rear-Right tire vertical load Fz (quasi-static 7-DOF, N)",
       "expression": "max(0.5 * param.mass_kg * 9.80665 * (1.0 - param.static_front_weight_frac) + 0.5 * aero.downforce_rear_n + 0.5 * vd.long_load_transfer_n + vd.lat_load_transfer_rear_n, 0.0)",
       "unit": "N"
     },
     {
       "id": "vd.fx_fl_n",
-      "label": "Front-Left tire tractive force Fx from motor (N)",
-      "expression": "powertrain.torque_fl_nm * param.gear_ratio * param.drivetrain_eff / param.wheel_radius_m",
+      "label": "Front-Left ideal tractive force Fx (T_motor*GR/R, N)",
+      "expression": "powertrain.torque_fl_nm * param.gear_ratio / param.wheel_radius_m",
       "unit": "N"
     },
     {
       "id": "vd.fx_fr_n",
-      "label": "Front-Right tire tractive force Fx from motor (N)",
-      "expression": "powertrain.torque_fr_nm * param.gear_ratio * param.drivetrain_eff / param.wheel_radius_m",
+      "label": "Front-Right ideal tractive force Fx (T_motor*GR/R, N)",
+      "expression": "powertrain.torque_fr_nm * param.gear_ratio / param.wheel_radius_m",
       "unit": "N"
     },
     {
       "id": "vd.fx_rl_n",
-      "label": "Rear-Left tire tractive force Fx from motor (N)",
-      "expression": "powertrain.torque_rl_nm * param.gear_ratio * param.drivetrain_eff / param.wheel_radius_m",
+      "label": "Rear-Left ideal tractive force Fx (T_motor*GR/R, N)",
+      "expression": "powertrain.torque_rl_nm * param.gear_ratio / param.wheel_radius_m",
       "unit": "N"
     },
     {
       "id": "vd.fx_rr_n",
-      "label": "Rear-Right tire tractive force Fx from motor (N)",
-      "expression": "powertrain.torque_rr_nm * param.gear_ratio * param.drivetrain_eff / param.wheel_radius_m",
+      "label": "Rear-Right ideal tractive force Fx (T_motor*GR/R, N)",
+      "expression": "powertrain.torque_rr_nm * param.gear_ratio / param.wheel_radius_m",
       "unit": "N"
     },
     {
       "id": "vd.total_tractive_force_n",
-      "label": "Total 4-wheel tractive force Fx (N)",
+      "label": "Total 4-wheel ideal motor tractive force Fx (N)",
       "expression": "vd.fx_fl_n + vd.fx_fr_n + vd.fx_rl_n + vd.fx_rr_n",
       "unit": "N"
     },
     {
       "id": "powertrain.tv_yaw_moment_nm",
-      "label": "Torque vectoring net yaw moment Mz (Nm)",
+      "label": "Torque vectoring net yaw moment Mz (+CCW, Nm)",
       "expression": "(vd.fx_fr_n - vd.fx_fl_n) * (0.5 * param.track_front_m) + (vd.fx_rr_n - vd.fx_rl_n) * (0.5 * param.track_rear_m)",
       "unit": "Nm"
     },
@@ -488,13 +470,13 @@
     },
     {
       "id": "vd.fy_front_n",
-      "label": "Estimated steady-state front axle lateral force (N)",
+      "label": "Steady-state front axle lateral force (m*Ay*w_f, N)",
       "expression": "vd.fy_total_n * param.static_front_weight_frac",
       "unit": "N"
     },
     {
       "id": "vd.fy_rear_n",
-      "label": "Estimated steady-state rear axle lateral force (N)",
+      "label": "Steady-state rear axle lateral force (m*Ay*(1-w_f), N)",
       "expression": "vd.fy_total_n * (1.0 - param.static_front_weight_frac)",
       "unit": "N"
     },
@@ -506,8 +488,8 @@
     },
     {
       "id": "vd.mu_long_total",
-      "label": "Utilized longitudinal grip ratio Fx / Fz_total",
-      "expression": "vd.total_tractive_force_n / max(vd.fz_fl_n + vd.fz_fr_n + vd.fz_rl_n + vd.fz_rr_n, 100.0)",
+      "label": "Utilized longitudinal grip ratio (m*Ax + F_drag) / Fz_total",
+      "expression": "(param.mass_kg * (vd.ax_filt_g * 9.80665) + aero.drag_n) / max(vd.fz_fl_n + vd.fz_fr_n + vd.fz_rl_n + vd.fz_rr_n, 100.0)",
       "unit": "mu"
     },
     {
@@ -524,79 +506,79 @@
     },
     {
       "id": "vd.front_heave_mm",
-      "label": "Front wheel heave relative to static zero (mm)",
-      "expression": "0.5 * ((front_shockpots.left - param.shock_zero_fl_mm) + (front_shockpots.right - param.shock_zero_fr_mm)) * param.mr_front",
+      "label": "Front wheel bump heave (+compression, (L0 - L)/MR, mm)",
+      "expression": "0.5 * ((param.shock_zero_fl_mm - front_shockpots.left) + (param.shock_zero_fr_mm - front_shockpots.right)) / param.mr_front",
       "unit": "mm"
     },
     {
       "id": "vd.rear_heave_mm",
-      "label": "Rear wheel heave relative to static zero (mm)",
-      "expression": "0.5 * ((rear_shockpots.left - param.shock_zero_rl_mm) + (rear_shockpots.right - param.shock_zero_rr_mm)) * param.mr_rear",
+      "label": "Rear wheel bump heave (+compression, (L0 - L)/MR, mm)",
+      "expression": "0.5 * ((param.shock_zero_rl_mm - rear_shockpots.left) + (param.shock_zero_rr_mm - rear_shockpots.right)) / param.mr_rear",
       "unit": "mm"
     },
     {
       "id": "vd.front_ride_height_mm",
-      "label": "Estimated front ride height (mm)",
+      "label": "Front dynamic ride height (static_rh - front_heave, mm)",
       "expression": "param.static_rh_front_mm - vd.front_heave_mm",
       "unit": "mm"
     },
     {
       "id": "vd.rear_ride_height_mm",
-      "label": "Estimated rear ride height (mm)",
+      "label": "Rear dynamic ride height (static_rh - rear_heave, mm)",
       "expression": "param.static_rh_rear_mm - vd.rear_heave_mm",
       "unit": "mm"
     },
     {
       "id": "vd.pitch_shockpot_delta_mm",
-      "label": "Front-minus-rear heave delta (pitch travel, mm)",
+      "label": "Front-minus-rear bump heave (+dive / -squat, mm)",
       "expression": "vd.front_heave_mm - vd.rear_heave_mm",
       "unit": "mm"
     },
     {
       "id": "vd.pitch_angle_deg",
-      "label": "Estimated chassis pitch angle (deg)",
+      "label": "Chassis pitch angle (+nose dive / -squat, ISO 8855, deg)",
       "expression": "degrees(atan(vd.pitch_shockpot_delta_mm / (param.wheelbase_m * 1000.0)))",
       "unit": "deg"
     },
     {
       "id": "vd.front_roll_deg",
-      "label": "Front axle roll angle from shockpots (deg)",
-      "expression": "degrees(atan(((front_shockpots.left - param.shock_zero_fl_mm) - (front_shockpots.right - param.shock_zero_fr_mm)) * param.mr_front / (param.track_front_m * 1000.0)))",
+      "label": "Front axle roll angle (+roll right on +Ay, ISO 8855, deg)",
+      "expression": "degrees(atan((((front_shockpots.left - param.shock_zero_fl_mm) - (front_shockpots.right - param.shock_zero_fr_mm)) / param.mr_front) / (param.track_front_m * 1000.0)))",
       "unit": "deg"
     },
     {
       "id": "vd.rear_roll_deg",
-      "label": "Rear axle roll angle from shockpots (deg)",
-      "expression": "degrees(atan(((rear_shockpots.left - param.shock_zero_rl_mm) - (rear_shockpots.right - param.shock_zero_rr_mm)) * param.mr_rear / (param.track_rear_m * 1000.0)))",
+      "label": "Rear axle roll angle (+roll right on +Ay, ISO 8855, deg)",
+      "expression": "degrees(atan((((rear_shockpots.left - param.shock_zero_rl_mm) - (rear_shockpots.right - param.shock_zero_rr_mm)) / param.mr_rear) / (param.track_rear_m * 1000.0)))",
       "unit": "deg"
     },
     {
       "id": "vd.chassis_roll_deg",
-      "label": "Average chassis roll angle (deg)",
+      "label": "Average chassis roll angle (+roll right, ISO 8855, deg)",
       "expression": "0.5 * (vd.front_roll_deg + vd.rear_roll_deg)",
       "unit": "deg"
     },
     {
       "id": "vd.damper_vel_fl_mms",
-      "label": "Front-Left damper velocity (mm/s)",
+      "label": "Front-Left damper velocity (dL/dt, -bump / +rebound, mm/s)",
       "expression": "derivative(front_shockpots.left, 30)",
       "unit": "mm/s"
     },
     {
       "id": "vd.damper_vel_fr_mms",
-      "label": "Front-Right damper velocity (mm/s)",
+      "label": "Front-Right damper velocity (dL/dt, -bump / +rebound, mm/s)",
       "expression": "derivative(front_shockpots.right, 30)",
       "unit": "mm/s"
     },
     {
       "id": "vd.damper_vel_rl_mms",
-      "label": "Rear-Left damper velocity (mm/s)",
+      "label": "Rear-Left damper velocity (dL/dt, -bump / +rebound, mm/s)",
       "expression": "derivative(rear_shockpots.left, 30)",
       "unit": "mm/s"
     },
     {
       "id": "vd.damper_vel_rr_mms",
-      "label": "Rear-Right damper velocity (mm/s)",
+      "label": "Rear-Right damper velocity (dL/dt, -bump / +rebound, mm/s)",
       "expression": "derivative(rear_shockpots.right, 30)",
       "unit": "mm/s"
     },
@@ -650,20 +632,14 @@
     },
     {
       "id": "brakes.pressure_psi",
-      "label": "Brake line pressure (psi, fallback to pedal %)",
+      "label": "Brake pressure / pedal fallback (psi or %)",
       "expression": "coalesce(brake_pressure.brake_pressure, pedals.brake)",
       "unit": "psi"
     },
     {
-      "id": "brakes.hyd_force_total_n",
-      "label": "Estimated hydraulic braking force from pressure (N)",
-      "expression": "brake_pressure.brake_pressure * param.brake_gain_n_per_psi",
-      "unit": "N"
-    },
-    {
       "id": "brakes.mech_power_kw",
-      "label": "Estimated friction brake heat power (kW)",
-      "expression": "max(((param.mass_kg * max(-vd.ax_filt_g, 0.0) * 9.80665 - aero.drag_n) * vd.speed_mps) / 1000.0 - max(-battery.power_kw, 0.0), 0.0)",
+      "label": "Friction brake heat power (total decel - drag - regen, kW)",
+      "expression": "max((max(-(param.mass_kg * (vd.ax_filt_g * 9.80665) + aero.drag_n), 0.0) * max(vd.speed_mps, 0.0)) / 1000.0 - max(-powertrain.total_mech_power_kw, 0.0), 0.0)",
       "unit": "kW"
     },
     {
@@ -683,12 +659,6 @@
       "label": "Throttle + mechanical brake overlap indicator",
       "expression": "(pedals.throttle > 5.0) && (pedals.brake > 5.0)",
       "unit": ""
-    },
-    {
-      "id": "driver.input_intensity",
-      "label": "Combined driver input intensity (throttle + brake + steer)",
-      "expression": "pedals.throttle + pedals.brake + abs(LWS_Standard.LWS_ANGLE) * 0.5",
-      "unit": "%"
     },
     {
       "id": "thermals.max_igbt_temp_c",

@@ -1729,16 +1729,16 @@ mod tests {
         );
 
         scatter.apply_dragged_signal(ui::signal_browser::DraggedSignal::Derived {
-            signal_id: "vd.understeer_gradient".to_owned(),
+            signal_id: "vd.understeer_deg".to_owned(),
             label: "Understeer".to_owned(),
-            unit: "deg/g".to_owned(),
+            unit: "deg".to_owned(),
         });
-        assert_eq!(scatter.x_signal, "vd.understeer_gradient");
+        assert_eq!(scatter.x_signal, "vd.understeer_deg");
         assert!(!scatter.equal_aspect);
         assert!(!scatter.show_g_rings);
         assert_eq!(
             scatter.title,
-            "XY: vd.understeer_gradient vs IMU_acceleration.X_axis"
+            "XY: vd.understeer_deg vs IMU_acceleration.X_axis"
         );
 
         let rpm_bounds = compute_axis_bounds(&[0.0, 8800.0]);

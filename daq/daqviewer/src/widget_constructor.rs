@@ -206,9 +206,9 @@ impl WidgetConstructor {
                             "deg/s".to_owned(),
                         ),
                         (
-                            "vd.understeer_gradient".to_owned(),
-                            "Understeer Gradient".to_owned(),
-                            "deg/g".to_owned(),
+                            "vd.understeer_deg".to_owned(),
+                            "Oversteer / Understeer".to_owned(),
+                            "deg".to_owned(),
                         ),
                     ],
                 )));

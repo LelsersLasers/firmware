@@ -47,6 +47,11 @@ pub const RETIRED_BUILTIN_SIGNAL_IDS: &[&str] = &[
     "vd.fr_shockpot_50hz_mm",
     "vd.rl_shockpot_50hz_mm",
     "vd.rr_shockpot_50hz_mm",
+    "vd.understeer_gradient",
+    "aero.drag_load_transfer_n",
+    "aero.est_cda",
+    "brakes.hyd_force_total_n",
+    "driver.input_intensity",
 ];
 /// Embedded JSON configuration from `daq/config/derived_signals.json`.
 pub const BUILTIN_DERIVED_SIGNALS_JSON: &str = include_str!("../../../config/derived_signals.json");
@@ -787,7 +792,11 @@ mod tests {
         assert!(engine.contains("brakes.mech_power_kw"));
         assert!(!engine.contains("vd.fl_damper_vel_mms"));
         assert!(!engine.contains("vd.fl_shockpot_50hz_mm"));
-        assert!(engine.contains("vd.understeer_gradient"));
+        assert!(!engine.contains("vd.understeer_gradient"));
+        assert!(!engine.contains("aero.est_cda"));
+        assert!(!engine.contains("brakes.hyd_force_total_n"));
+        assert!(!engine.contains("driver.input_intensity"));
+        assert!(engine.contains("vd.understeer_deg"));
         assert!(engine.contains("powertrain.total_torque_request"));
         assert_eq!(
             engine
@@ -1084,8 +1093,10 @@ mod tests {
             values: vec![v; ts.len()],
         };
         let fetch = |raw_id: &str| match raw_id {
-            "IMU_acceleration.X_axis" => const_series(0.5),
-            "IMU_acceleration.Y_axis" => const_series(0.8),
+            // PER26 Izze IMU has imu_accel_sign = -1.0, so raw -0.5g X = +0.5g forward accel,
+            // raw -0.8g Y = +0.8g leftward accel.
+            "IMU_acceleration.X_axis" => const_series(-0.5),
+            "IMU_acceleration.Y_axis" => const_series(-0.8),
             "gps_speed_heading.gps_speed" => const_series(20.0),
             "pack_stats.vbatt_adc" => const_series(500.0),
             "pack_stats.pack_current" => const_series(80.0), // 40 kW DC
@@ -1097,23 +1108,55 @@ mod tests {
             | "INVB_CRIT.AMK_ActualSpeed"
             | "INVC_CRIT.AMK_ActualSpeed"
             | "INVD_CRIT.AMK_ActualSpeed" => const_series(8000.0), // ~8.21 kW each -> 32.84 kW total
+            "front_shockpots.left" => const_series(188.0 - 10.5), // 10.5 mm compression / 1.05 MR = +10.0 mm bump
+            "front_shockpots.right" => const_series(186.0 - 10.5),
             _ => SignalSeries::empty_for(Resolution::FullRes),
         };
 
-        let mut fz_sum = 0.0;
-        for id in ["vd.fz_fl_n", "vd.fz_fr_n", "vd.fz_rl_n", "vd.fz_rr_n"] {
+        let mut fz = [0.0; 4];
+        for (idx, id) in ["vd.fz_fl_n", "vd.fz_fr_n", "vd.fz_rl_n", "vd.fz_rr_n"]
+            .into_iter()
+            .enumerate()
+        {
             let s = engine
                 .evaluate_channel_with(id, &TargetGrid::Union, Resolution::FullRes, fetch)
                 .unwrap();
             let (_, v) = s.latest_at_or_before(200).unwrap();
-            fz_sum += v;
+            fz[idx] = v;
         }
-        // m*g + 0.5*rho*ClA*v^2 = 280*9.80665 + 0.5*1.2*3.5*400 = 2745.862 + 840.0 = 3585.862 N
-        let expected_fz = 280.0 * 9.80665 + 0.5 * 1.2 * 3.5 * 400.0;
+        let fz_sum: f64 = fz.iter().sum();
+        // m*g + 0.5*rho*ClA*v^2 = 280*9.80665 + 0.5*1.225*3.5*400 = 2745.862 + 857.5 = 3603.362 N
+        let expected_fz = 280.0 * 9.80665 + 0.5 * 1.225 * 3.5 * 400.0;
         assert!(
             (fz_sum - expected_fz).abs() < 1e-3,
             "Fz sum {fz_sum} != expected {expected_fz}"
         );
+        // Under +0.5g forward accel, rear axle gains load relative to front, and under +0.8g left turn, right tires gain load.
+        assert!(fz[2] + fz[3] > fz[0] + fz[1], "rear axle must gain load under forward accel");
+        assert!(fz[1] > fz[0] && fz[3] > fz[2], "outside right tires must gain load on +Ay left turn");
+
+        // Verify shockpot motion ratio & bump sign: 10.5 mm shock compression / 1.05 MR = +10.0 mm wheel bump -> ride height drops 10 mm.
+        let (_, heave_f) = engine
+            .evaluate_channel_with("vd.front_heave_mm", &TargetGrid::Union, Resolution::FullRes, fetch)
+            .unwrap()
+            .latest_at_or_before(200)
+            .unwrap();
+        assert!((heave_f - 10.0).abs() < 1e-6, "expected +10.0 mm bump heave, got {heave_f}");
+        let (_, rh_f) = engine
+            .evaluate_channel_with("vd.front_ride_height_mm", &TargetGrid::Union, Resolution::FullRes, fetch)
+            .unwrap()
+            .latest_at_or_before(200)
+            .unwrap();
+        assert!((rh_f - 25.0).abs() < 1e-6, "expected 25.0 mm dynamic ride height, got {rh_f}");
+
+        // Verify ideal tractive force uses exact T * GR / R without guessed drivetrain_eff.
+        let (_, fx_fl) = engine
+            .evaluate_channel_with("vd.fx_fl_n", &TargetGrid::Union, Resolution::FullRes, fetch)
+            .unwrap()
+            .latest_at_or_before(200)
+            .unwrap();
+        let expected_fx = 9.8 * 12.51 / 0.2032;
+        assert!((fx_fl - expected_fx).abs() < 1e-3, "expected {expected_fx} N, got {fx_fl}");
 
         let eff = engine
             .evaluate_channel_with(
