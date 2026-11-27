@@ -53,6 +53,13 @@ pub enum AppAction {
     DetectLaps {
         gate: Option<daqcore::analysis::StartFinishGate>,
     },
+    FocusAnnotation {
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+        toggle_compare: bool,
+    },
+    ClearComparisonSelection,
     Undo,
     Redo,
 }
@@ -140,6 +147,22 @@ impl AppAction {
             (
                 "Spawn XY Scatter",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::XYScatter),
+            ),
+            (
+                "Spawn Histogram (Damper / Speed / Power)",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::Histogram),
+            ),
+            (
+                "Preset: Damper Velocity Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetDamperHistogram),
+            ),
+            (
+                "Preset: Speed Distribution Histogram",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetSpeedHistogram),
+            ),
+            (
+                "Spawn Lap & Stint Summary Table",
+                Self::SpawnWidget(widget_constructor::WidgetConstructor::LapSummary),
             ),
             (
                 "Spawn GPS Plot",

@@ -666,6 +666,14 @@ fn show_widgets_tab(
                 widget_constructor::WidgetConstructor::XYScatter,
             ),
             (
+                "Histogram (Damper / Dist)",
+                widget_constructor::WidgetConstructor::Histogram,
+            ),
+            (
+                "Lap & Stint Summary",
+                widget_constructor::WidgetConstructor::LapSummary,
+            ),
+            (
                 "State & Fault Lanes",
                 widget_constructor::WidgetConstructor::StateLane,
             ),
@@ -948,6 +956,9 @@ fn show_settings_tab(
             );
         }
     }
+
+    ui.separator();
+    ui::vehicle_params::show_vehicle_params_section(ui, &mut app.router, muted_color);
 
     ui.separator();
     if ui.small_button("Reload formatter").clicked() {

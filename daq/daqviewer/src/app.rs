@@ -613,6 +613,36 @@ impl ViewerState {
                     }
                 }
             }
+            action::AppAction::FocusAnnotation {
+                annotation_id,
+                start_utc_ms,
+                end_utc_ms,
+                toggle_compare,
+            } => {
+                if toggle_compare {
+                    self.router.timeline_mut().toggle_comparison_annotation(
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms,
+                    );
+                } else {
+                    self.router.timeline_mut().clear_selected_annotations();
+                    if let Some(end) = end_utc_ms
+                        && end > start_utc_ms
+                    {
+                        self.router
+                            .timeline_mut()
+                            .snap_to_range_ms(start_utc_ms, end);
+                    } else {
+                        self.router
+                            .timeline_mut()
+                            .set_setpoint(daqcore::time::Time::from_unix_millis(start_utc_ms));
+                    }
+                }
+            }
+            action::AppAction::ClearComparisonSelection => {
+                self.router.timeline_mut().clear_selected_annotations();
+            }
             action::AppAction::Undo => {
                 if let Some(snapshot) = self.history.step_undo() {
                     history::apply_snapshot(
