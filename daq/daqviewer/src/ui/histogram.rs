@@ -119,7 +119,7 @@ impl Histogram {
             signal_id,
             36,
             true,
-            Some(50.0),
+            Some(25.0),
             true,
         )
     }
@@ -496,6 +496,11 @@ impl Histogram {
                 );
             });
             if let Some(db) = &st.damper_bands {
+                let band_col = if ui.visuals().dark_mode {
+                    Color32::from_rgb(245, 158, 11)
+                } else {
+                    Color32::from_rgb(180, 83, 9)
+                };
                 ui.horizontal_wrapped(|ui| {
                     let ratio_str = db
                         .bump_to_rebound_ratio
@@ -508,7 +513,7 @@ impl Histogram {
                         ))
                         .monospace()
                         .size(10.5)
-                        .color(Color32::from_rgb(245, 158, 11)),
+                        .color(band_col),
                     );
                 });
             }
@@ -711,7 +716,22 @@ pub fn compute_histogram(
         });
 
     let k = bin_count.clamp(5, 120);
-    let (mut lo, mut hi) = forced_bounds.unwrap_or((min_v, max_v));
+    let (mut lo, mut hi) = forced_bounds.unwrap_or_else(|| {
+        // For damper velocity histograms with large sample counts, clip extreme 0.5% single-sample
+        // derivative spikes from display bin edges so the core distribution fills the plot.
+        if damper_split_mms.is_some() && n >= 40 {
+            let p005 = pct_val(0.005);
+            let p995 = pct_val(0.995);
+            if p995 > p005 {
+                let pad = (p995 - p005) * 0.1;
+                (p005 - pad, p995 + pad)
+            } else {
+                (min_v, max_v)
+            }
+        } else {
+            (min_v, max_v)
+        }
+    });
     if symmetric_zero {
         let abs_max = lo.abs().max(hi.abs()).max(1e-3);
         lo = -abs_max;

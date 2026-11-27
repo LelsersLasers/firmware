@@ -1081,12 +1081,20 @@ impl XYScatter {
             }
 
             // Top-right badge for trendline fit equation / R^2 and active filter
+            let is_dark = ui.visuals().dark_mode;
+            let fit_text_col = if is_dark {
+                eframe::egui::Color32::from_rgb(245, 158, 11)
+            } else {
+                eframe::egui::Color32::from_rgb(180, 83, 9)
+            };
+            let filter_text_col = if is_dark {
+                eframe::egui::Color32::from_rgb(56, 189, 248)
+            } else {
+                eframe::egui::Color32::from_rgb(3, 105, 161)
+            };
             let mut top_right_lines: Vec<(String, eframe::egui::Color32)> = Vec::new();
             if let Some(fit) = &cached.fit_result {
-                top_right_lines.push((
-                    fit.label.clone(),
-                    eframe::egui::Color32::from_rgb(245, 158, 11),
-                ));
+                top_right_lines.push((fit.label.clone(), fit_text_col));
             }
             if let Some(f_expr) = self.filter_expr.as_deref() {
                 let short = if f_expr.len() > 42 {
@@ -1096,7 +1104,7 @@ impl XYScatter {
                 };
                 top_right_lines.push((
                     format!("{short} (n={})", timestamps_ms.len()),
-                    eframe::egui::Color32::from_rgb(56, 189, 248),
+                    filter_text_col,
                 ));
             }
             if !top_right_lines.is_empty() {

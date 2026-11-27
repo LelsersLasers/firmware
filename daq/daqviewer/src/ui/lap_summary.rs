@@ -214,9 +214,20 @@ impl LapSummary {
             let mut ranked: Vec<&LapSummaryRow> = cached
                 .rows
                 .iter()
-                .filter(|r| r.annotation_id.is_some() && r.metrics.duration_s > 1.0)
+                .filter(|r| {
+                    r.annotation_id.is_some()
+                        && r.metrics.duration_s > 1.0
+                        && (r.category.eq_ignore_ascii_case("lap") || r.metrics.distance_m >= 100.0)
+                })
                 .collect();
-            ranked.sort_by(|a, b| a.metrics.duration_s.total_cmp(&b.metrics.duration_s));
+            let has_laps = ranked.iter().any(|r| r.category.eq_ignore_ascii_case("lap"));
+            if has_laps {
+                ranked.retain(|r| r.category.eq_ignore_ascii_case("lap"));
+                ranked.sort_by(|a, b| a.metrics.duration_s.total_cmp(&b.metrics.duration_s));
+            } else {
+                // For stints, compare the two longest real driving runs
+                ranked.sort_by(|a, b| b.metrics.distance_m.total_cmp(&a.metrics.distance_m));
+            }
             action_queue.push(action::AppAction::ClearComparisonSelection);
             for row in ranked.into_iter().take(2) {
                 if let Some(id) = &row.annotation_id {
@@ -228,6 +239,57 @@ impl LapSummary {
                     });
                 }
             }
+        }
+
+        // Pinned Mean +/- Std KPI strip (always visible without scrolling past 20+ stints)
+        let stat_rows: Vec<&LapSummaryRow> = if selected_ids.len() >= 2 {
+            cached
+                .rows
+                .iter()
+                .filter(|r| {
+                    r.annotation_id
+                        .as_ref()
+                        .is_some_and(|id| selected_ids.iter().any(|s| s == id))
+                })
+                .collect()
+        } else {
+            cached
+                .rows
+                .iter()
+                .filter(|r| r.metrics.distance_m >= 50.0 || cached.rows.len() <= 2)
+                .collect()
+        };
+        if stat_rows.len() >= 2 {
+            let ms_of = |f: fn(&LapSummaryRow) -> f64| {
+                let vals: Vec<f64> = stat_rows.iter().map(|r| f(r)).collect();
+                daqcore::analysis::MeanStd::from_slice(&vals)
+            };
+            let dur_s = ms_of(|r| r.metrics.duration_s);
+            let wh_s = ms_of(|r| r.metrics.net_energy_wh);
+            let pwr_s = ms_of(|r| r.metrics.rms_power_kw);
+            let lat_s = ms_of(|r| r.metrics.max_lat_g);
+            let accent = if ui.visuals().dark_mode {
+                Color32::from_rgb(245, 158, 11)
+            } else {
+                Color32::from_rgb(180, 83, 9)
+            };
+            let scope_lbl = if selected_ids.len() >= 2 {
+                format!("Compared (n={})", stat_rows.len())
+            } else {
+                format!("Session Runs (n={})", stat_rows.len())
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "{scope_lbl} Mean ± Std:  Time {} s | Net {} Wh | RMS {} kW | Max |Ay| {} g",
+                    format_mean_std(dur_s, 1),
+                    format_mean_std(wh_s, 1),
+                    format_mean_std(pwr_s, 1),
+                    format_mean_std(lat_s, 2),
+                ))
+                .monospace()
+                .size(10.5)
+                .color(accent),
+            );
         }
 
         // Build sorted view indices
@@ -253,10 +315,15 @@ impl LapSummary {
             if self.sort_asc { ord } else { ord.reverse() }
         });
 
+        // Only compute BEST / Δ Best across actual laps (not heterogeneous stint durations)
         let best_duration_s = cached
             .rows
             .iter()
-            .filter(|r| r.annotation_id.is_some() && r.metrics.duration_s > 0.5)
+            .filter(|r| {
+                r.annotation_id.is_some()
+                    && r.category.eq_ignore_ascii_case("lap")
+                    && r.metrics.duration_s > 0.5
+            })
             .map(|r| r.metrics.duration_s)
             .fold(f64::INFINITY, f64::min);
 
@@ -343,7 +410,9 @@ impl LapSummary {
                                 .annotation_id
                                 .as_ref()
                                 .is_some_and(|id| selected_ids.iter().any(|s| s == id));
-                            let is_best = row.annotation_id.is_some()
+                            let is_lap = row.category.eq_ignore_ascii_case("lap");
+                            let is_best = is_lap
+                                && row.annotation_id.is_some()
                                 && best_duration_s.is_finite()
                                 && (m.duration_s - best_duration_s).abs() < 1e-3;
 
@@ -395,7 +464,8 @@ impl LapSummary {
                                 tr.col(|ui| {
                                     let delta_str = if is_best {
                                         "BEST".to_owned()
-                                    } else if best_duration_s.is_finite()
+                                    } else if is_lap
+                                        && best_duration_s.is_finite()
                                         && row.annotation_id.is_some()
                                     {
                                         format!("{:+.2}s", m.duration_s - best_duration_s)
@@ -730,7 +800,6 @@ fn query_metrics_for_range(
     let ay = view.query_signal_range("IMU_acceleration.Y_axis", range.clone(), res);
     let throttle = view.query_signal_range("pedals.throttle", range.clone(), res);
     let brake = view.query_signal_range("pedals.brake", range.clone(), res);
-    let regen = view.query_signal_range("pedals.regen", range.clone(), res);
     let pack_temp = view.query_signal_range("battery.pack_temp_c", range.clone(), res);
     let igbt_temp = view.query_signal_range("thermals.max_igbt_temp_c", range.clone(), res);
     let motor_temp = view.query_signal_range("thermals.max_motor_temp_c", range.clone(), res);
@@ -744,7 +813,8 @@ fn query_metrics_for_range(
             ay_g: (!ay.is_empty()).then_some(&ay),
             throttle_pct: (!throttle.is_empty()).then_some(&throttle),
             brake_pct: (!brake.is_empty()).then_some(&brake),
-            regen_pct: (!regen.is_empty()).then_some(&regen),
+            // On PER26 `pedals.regen` is the regen-strength dial (stays at 100%), not a pedal.
+            regen_pct: None,
             pack_temp_c: (!pack_temp.is_empty()).then_some(&pack_temp),
             igbt_temp_c: (!igbt_temp.is_empty()).then_some(&igbt_temp),
             motor_temp_c: (!motor_temp.is_empty()).then_some(&motor_temp),

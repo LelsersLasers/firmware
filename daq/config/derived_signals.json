@@ -674,8 +674,8 @@
     },
     {
       "id": "driver.coasting_flag",
-      "label": "Coasting indicator (no throttle/brake/regen while moving)",
-      "expression": "(pedals.throttle < 3.0) && (pedals.brake < 3.0) && (pedals.regen < 3.0) && (vd.speed_mps > 3.0)",
+      "label": "Coasting indicator (no throttle/brake while moving)",
+      "expression": "(pedals.throttle < 3.0) && (pedals.brake < 3.0) && (vd.speed_mps > 3.0)",
       "unit": ""
     },
     {

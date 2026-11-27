@@ -176,7 +176,7 @@
                 "signal_id": "vd.damper_vel_fl_mms",
                 "bin_count": 36,
                 "percent_mode": true,
-                "damper_split_mms": 50.0,
+                "damper_split_mms": 25.0,
                 "symmetric_zero": true
               },
               {
@@ -186,7 +186,7 @@
                 "signal_id": "vd.damper_vel_rl_mms",
                 "bin_count": 36,
                 "percent_mode": true,
-                "damper_split_mms": 50.0,
+                "damper_split_mms": 25.0,
                 "symmetric_zero": true
               }
             ]
