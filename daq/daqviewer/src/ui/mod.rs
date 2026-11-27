@@ -17,6 +17,7 @@ pub mod signal_browser;
 pub mod state_lane;
 pub mod theme;
 pub mod timeline;
+pub mod vehicle_params;
 pub mod viewer_list;
 pub mod viewer_table;
 pub mod xy_scatter;

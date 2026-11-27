@@ -958,6 +958,9 @@ fn show_settings_tab(
     }
 
     ui.separator();
+    ui::vehicle_params::show_vehicle_params_section(ui, &mut app.router, muted_color);
+
+    ui.separator();
     if ui.small_button("Reload formatter").clicked() {
         app.value_formatter = platform.reload_formatter();
     }
