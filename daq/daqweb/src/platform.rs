@@ -345,12 +345,15 @@ impl<B: BrowserEnv> ViewerPlatform for WebPlatform<B> {
                 .strong(),
         );
         ui.add_space(4.0);
-        ui.label(
-            eframe::egui::RichText::new(
-                "Connected to daqcloud via WebAssembly. Copy the browser URL or click '🔗 Copy Share URL' to share this exact layout and timeline window.",
+        ui.add(
+            eframe::egui::Label::new(
+                eframe::egui::RichText::new(
+                    "Connected to daqcloud via WebAssembly. Copy the browser URL or click '🔗 Copy Share URL' to share this exact layout and timeline window.",
+                )
+                .size(11.0)
+                .color(muted_color),
             )
-            .size(11.0)
-            .color(muted_color),
+            .wrap(),
         );
         ui.add_space(4.0);
         if ui

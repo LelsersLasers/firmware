@@ -89,18 +89,16 @@ pub fn show_vehicle_params_section(
             .show(ui, |ui| {
                 for (key, label, unit, mut value) in entries {
                     let speed = (value.abs() * 0.005).max(0.01);
-                    ui.horizontal(|ui| {
-                        let short = if label.len() > 22 {
-                            format!("{}...", &label[..19])
-                        } else {
-                            label.clone()
-                        };
-                        ui.label(egui::RichText::new(short).small())
-                            .on_hover_text(format!("{label}\nFormula ref: param.{key}"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !unit.is_empty() {
-                                ui.label(egui::RichText::new(&unit).small().weak());
-                            }
+                    let row_w = ui.available_width().max(120.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(row_w, 20.0),
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            ui.add_sized(
+                                [38.0, 18.0],
+                                egui::Label::new(egui::RichText::new(&unit).small().weak())
+                                    .truncate(),
+                            );
                             if ui
                                 .add(
                                     egui::DragValue::new(&mut value)
@@ -109,10 +107,20 @@ pub fn show_vehicle_params_section(
                                 )
                                 .changed()
                             {
-                                edited_params.push((key, value));
+                                edited_params.push((key.clone(), value));
                             }
-                        });
-                    });
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(&label).small())
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(format!("{label}\nFormula ref: param.{key}"));
+                                },
+                            );
+                        },
+                    );
                 }
             });
     }
