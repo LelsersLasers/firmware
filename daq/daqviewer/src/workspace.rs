@@ -6,7 +6,7 @@ fn short_preset_tab_name<'a>(preset_id: &str, full_name: &'a str) -> &'a str {
         "tires_load_transfer" => "TIRES & LT",
         "driver_lap_analysis" => "DRIVER & LAPS",
         "aero_ride_height" => "AERODYNAMICS",
-        "brakes_controls_tv" => "BRAKES & TV",
+        "brakes_controls_tv" => "BRAKES & SLIP",
         "powertrain_accumulator" => "POWERTRAIN",
         "thermals_cooling" => "THERMALS",
         "sensors_controls" => "SENSORS",

@@ -1,8 +1,8 @@
 {
   "id": "brakes_controls_tv",
   "schema_version": 1,
-  "name": "Brakes, Controls & Torque Vectoring",
-  "description": "Braking & VCU controls workspace: Brake Pressure/Command vs Ax with linear fit, Mechanical Brake Power & Cumulative Brake Energy thermal proxies, 4-Corner Wheel Slip, TV Yaw Moment, Commanded vs Actual Torque (1:1), and VCU State Lanes.",
+  "name": "Brakes, Slip & MCAN Torque Response",
+  "description": "Braking & drivetrain response workspace: Brake Pressure/Command vs Ax with linear fit, Mechanical Brake Power & Energy thermal proxies, Main MCAN Commanded vs Actual Torque (1:1 & 4-corner), 4-Corner Wheel Slip, and GPS Braking Zones.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
@@ -55,7 +55,7 @@
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Commanded vs Actual Torque (1:1)",
+                "title": "MCAN Commanded vs Actual Torque (1:1)",
                 "x_signal": "powertrain.total_setpoint_torque_nm",
                 "y_signal": "powertrain.total_actual_torque_nm",
                 "z_color_signal": "vd.speed_mps",
@@ -78,7 +78,6 @@
                 "channels": [
                   { "signal_id": "brakes.pressure_psi" },
                   { "signal_id": "pedals.brake" },
-                  { "signal_id": "pedals.regen" },
                   { "signal_id": "pedals.throttle" },
                   { "signal_id": "vd.ax_filt_g" }
                 ]
@@ -101,7 +100,7 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.55, 0.45],
+        "shares": [0.5, 0.5],
         "children": [
           {
             "type": "tabs",
@@ -122,26 +121,42 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "TV Yaw Moment & Yaw Rate vs Time",
+                "title": "4-Corner Wheel Slip Ratio (%) vs Time",
                 "x_mode": "utc_time",
                 "channels": [
-                  { "signal_id": "powertrain.tv_yaw_moment_nm" },
-                  { "signal_id": "IMU_angular_rate.Z_axis" },
-                  { "signal_id": "LWS_Standard.LWS_ANGLE" }
+                  { "signal_id": "vd.slip_ratio_fl_pct" },
+                  { "signal_id": "vd.slip_ratio_fr_pct" },
+                  { "signal_id": "vd.slip_ratio_rl_pct" },
+                  { "signal_id": "vd.slip_ratio_rr_pct" }
                 ]
               }
             ]
           },
           {
-            "type": "pane",
-            "widget": "state_lane",
-            "title": "VCU Controls, TV & Brake Fault Lanes",
-            "lanes": [
-              { "signal_id": "main_hb.car_state" },
-              { "signal_id": "vcu_settings.vcu_mode" },
-              { "signal_id": "vcu_settings.is_tv_enabled" },
-              { "signal_id": "vcu_settings.is_regen_enabled" },
-              { "signal_id": "dashboard_fault_sync.APPS_BRAKE" }
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "MCAN Torque Request vs Actual (Main -> AMK)",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "powertrain.total_setpoint_torque_nm" },
+                  { "signal_id": "powertrain.total_actual_torque_nm" },
+                  { "signal_id": "INVA_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVB_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVC_SET.AMK_TorqueSetpoint" },
+                  { "signal_id": "INVD_SET.AMK_TorqueSetpoint" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Longitudinal Decel (Ax)",
+                "color_signal": "IMU_acceleration.X_axis",
+                "max_distance_meters": 500.0
+              }
             ]
           }
         ]

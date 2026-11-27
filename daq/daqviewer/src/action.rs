@@ -100,7 +100,7 @@ impl AppAction {
                 },
             ),
             (
-                "Workspace: Brakes, Controls & Torque Vectoring",
+                "Workspace: Brakes, Slip & MCAN Torque Response",
                 Self::LoadWorkspacePreset {
                     preset_id: "brakes_controls_tv".to_owned(),
                     apply_time_context: true,

@@ -26,8 +26,8 @@
             "lanes": [
               { "signal_id": "main_hb.car_state" },
               { "signal_id": "main_hb_amk.precharge_state" },
-              { "signal_id": "vcu_settings.vcu_mode" },
               { "signal_id": "inva_diagnostics.amk_state" },
+              { "signal_id": "dashboard_fault_sync.APPS_BRAKE" },
               { "signal_id": "a_box_fault_sync.IMD" },
               { "signal_id": "a_box_fault_sync.PACK_OVERTEMP" }
             ]
