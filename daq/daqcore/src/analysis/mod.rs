@@ -605,6 +605,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn coalesce_falls_back_across_missing_signals_for_exact_and_envelope() {
+        let mut engine = FormulaEngine::empty();
+        engine
+            .upsert_formula(DerivedSignalDef {
+                id: "battery.v_any".to_owned(),
+                label: "Unified Voltage".to_owned(),
+                expression: "coalesce(pack_analog.pack_voltage, pack_stats.vbatt_adc, 0.0)"
+                    .to_owned(),
+                unit: "V".to_owned(),
+                updated_at_ms: 0,
+                deleted: false,
+            })
+            .unwrap();
+
+        let legacy = SignalSeries::Exact {
+            timestamps_ms: vec![0, 100, 200],
+            values: vec![500.0, 495.0, 490.0],
+        };
+        let exact = engine
+            .evaluate_channel_with(
+                "battery.v_any",
+                &TargetGrid::Union,
+                Resolution::FullRes,
+                |id| {
+                    if id == "pack_stats.vbatt_adc" {
+                        legacy.clone()
+                    } else {
+                        SignalSeries::empty_for(Resolution::FullRes)
+                    }
+                },
+            )
+            .unwrap();
+        let SignalSeries::Exact { values, .. } = exact else {
+            panic!("expected exact series");
+        };
+        assert_eq!(values, vec![500.0, 495.0, 490.0]);
+
+        let env = SignalSeries::Envelope(vec![EnvelopePoint {
+            utc_ms: 1000,
+            min: 480.0,
+            max: 510.0,
+            mean: 495.0,
+        }]);
+        let env_out = engine
+            .evaluate_channel_with(
+                "battery.v_any",
+                &TargetGrid::Union,
+                Resolution::Overview1Hz,
+                |id| {
+                    if id == "pack_stats.vbatt_adc" {
+                        env.clone()
+                    } else {
+                        SignalSeries::empty_for(Resolution::Overview1Hz)
+                    }
+                },
+            )
+            .unwrap();
+        let SignalSeries::Envelope(pts) = env_out else {
+            panic!("expected envelope series");
+        };
+        assert_eq!(pts.len(), 1);
+        assert_eq!(pts[0].min, 480.0);
+        assert_eq!(pts[0].max, 510.0);
+        assert_eq!(pts[0].mean, 495.0);
+    }
+
+    #[test]
     fn formula_engine_resolves_vehicle_params_without_fetching_raw() {
         let mut engine = FormulaEngine::empty();
         engine

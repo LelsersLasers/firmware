@@ -253,6 +253,8 @@ pub enum Expr {
         func: SeriesFn,
         arg: Box<Expr>,
     },
+    /// Variadic fallback: returns the first finite value across `args` at each sample.
+    Coalesce(Vec<Expr>),
 }
 
 impl Expr {
@@ -304,7 +306,7 @@ impl Expr {
                 left.collect_refs(out, seen);
                 right.collect_refs(out, seen);
             }
-            Self::ScalarCall { args, .. } => {
+            Self::ScalarCall { args, .. } | Self::Coalesce(args) => {
                 for arg in args {
                     arg.collect_refs(out, seen);
                 }
@@ -313,7 +315,8 @@ impl Expr {
     }
 
     /// Return `true` if this AST contains any stateful time-series calculus or window function
-    /// (`derivative`, `integral`, `lowpass`, `rolling_mean`).
+    /// (`derivative`, `integral`, `lowpass`, `highpass`, `filtfilt_lowpass`, `rolling_mean`,
+    /// `rolling_rms`, `rolling_min`, `rolling_max`, `reset_integral`).
     pub fn contains_series_fn(&self) -> bool {
         match self {
             Self::Literal(_) | Self::Signal(_) => false,
@@ -321,7 +324,9 @@ impl Expr {
             Self::Binary { left, right, .. } => {
                 left.contains_series_fn() || right.contains_series_fn()
             }
-            Self::ScalarCall { args, .. } => args.iter().any(Self::contains_series_fn),
+            Self::ScalarCall { args, .. } | Self::Coalesce(args) => {
+                args.iter().any(Self::contains_series_fn)
+            }
             Self::SeriesCall { .. } => true,
         }
     }
@@ -382,6 +387,27 @@ impl Expr {
                     &input,
                     max_staleness_ms,
                 ))
+            }
+            Self::Coalesce(args) => {
+                let mut eval_args = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg.eval_aligned(timestamps_ms, columns, max_staleness_ms) {
+                        Ok(vals) => eval_args.push(vals),
+                        Err(AnalysisError::UnknownChannel(_)) => eval_args.push(vec![f64::NAN; n]),
+                        Err(e) => return Err(e),
+                    }
+                }
+                let mut out = vec![f64::NAN; n];
+                for i in 0..n {
+                    for col in &eval_args {
+                        let v = col[i];
+                        if v.is_finite() {
+                            out[i] = v;
+                            break;
+                        }
+                    }
+                }
+                Ok(out)
             }
         }
     }
@@ -498,6 +524,36 @@ impl Expr {
                     _ => max_staleness_ms.max(1),
                 };
                 Ok(series_step_bounds(timestamps_ms, &series_out, gap_ms))
+            }
+            Self::Coalesce(args) => {
+                let mut arg_bounds = Vec::with_capacity(args.len());
+                for arg in args {
+                    match arg.eval_bounds_aligned(
+                        timestamps_ms,
+                        mean_cols,
+                        min_cols,
+                        max_cols,
+                        max_staleness_ms,
+                    ) {
+                        Ok(bounds) => arg_bounds.push(bounds),
+                        Err(AnalysisError::UnknownChannel(_)) => {
+                            arg_bounds.push((vec![f64::NAN; n], vec![f64::NAN; n]));
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                let mut out_lo = vec![f64::NAN; n];
+                let mut out_hi = vec![f64::NAN; n];
+                for i in 0..n {
+                    for (lo, hi) in &arg_bounds {
+                        if lo[i].is_finite() && hi[i].is_finite() {
+                            out_lo[i] = lo[i];
+                            out_hi[i] = hi[i];
+                            break;
+                        }
+                    }
+                }
+                Ok((out_lo, out_hi))
             }
         }
     }
@@ -1600,8 +1656,20 @@ impl<'a> Parser<'a> {
             }
         }
 
-        // Check time-series window/calculus functions first
+        // Check time-series window/calculus functions and variadic helpers first
         match name {
+            "coalesce" => {
+                if args.len() < 2 {
+                    return Err(AnalysisError::Syntax {
+                        position: call_pos,
+                        message: format!(
+                            "coalesce() expects at least 2 arguments, got {}",
+                            args.len()
+                        ),
+                    });
+                }
+                return Ok(Expr::Coalesce(args));
+            }
             "derivative" => {
                 let window_ms = match args.len() {
                     1 => DEFAULT_DERIVATIVE_WINDOW_MS,
