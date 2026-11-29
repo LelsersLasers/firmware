@@ -320,63 +320,64 @@ impl LapSummary {
                 ui.spacing_mut().item_spacing.x = 4.0;
 
                 // Fixed left-anchored controls (always rendered, disabled when inapplicable so they never shift)
-                egui::containers::menu::MenuButton::new(egui::RichText::new("+").strong().size(11.0))
-                    .config(
-                        egui::containers::menu::MenuConfig::new()
-                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-                    )
-                    .ui(ui, |ui| {
-                        ui.set_min_width(240.0);
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.add_lap_search)
-                                .hint_text("Filter laps across all stints...")
-                                .desired_width(230.0),
-                        );
-                        ui.separator();
-                        let q = self.add_lap_search.trim().to_ascii_lowercase();
-                        egui::ScrollArea::vertical()
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                if day_laps.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new("No detected laps yet — open … to detect.")
-                                            .small()
-                                            .weak(),
+                egui::containers::menu::MenuButton::new(
+                    egui::RichText::new("+").strong().size(11.0),
+                )
+                .config(
+                    egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| {
+                    ui.set_min_width(240.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.add_lap_search)
+                            .hint_text("Filter laps across all stints...")
+                            .desired_width(230.0),
+                    );
+                    ui.separator();
+                    let q = self.add_lap_search.trim().to_ascii_lowercase();
+                    egui::ScrollArea::vertical()
+                        .max_height(260.0)
+                        .show(ui, |ui| {
+                            if day_laps.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No detected laps yet — open … to detect.")
+                                        .small()
+                                        .weak(),
+                                );
+                            } else {
+                                let mut sorted_laps = day_laps.clone();
+                                sorted_laps.sort_by_key(|a| a.start_utc_ms);
+                                for lap in sorted_laps {
+                                    if !q.is_empty() && !lap.name.to_ascii_lowercase().contains(&q)
+                                    {
+                                        continue;
+                                    }
+                                    let is_sel = selected_ids.iter().any(|id| id == &lap.id);
+                                    let dur_s = lap
+                                        .end_utc_ms
+                                        .map(|e| (e - lap.start_utc_ms) as f64 / 1000.0)
+                                        .unwrap_or(0.0);
+                                    let lbl = format!(
+                                        "{} {} ({:.2}s)",
+                                        if is_sel { "-" } else { "+" },
+                                        crate::workspace::compact_lap_name(&lap.name),
+                                        dur_s
                                     );
-                                } else {
-                                    let mut sorted_laps = day_laps.clone();
-                                    sorted_laps.sort_by_key(|a| a.start_utc_ms);
-                                    for lap in sorted_laps {
-                                        if !q.is_empty()
-                                            && !lap.name.to_ascii_lowercase().contains(&q)
-                                        {
-                                            continue;
-                                        }
-                                        let is_sel = selected_ids.iter().any(|id| id == &lap.id);
-                                        let dur_s = lap
-                                            .end_utc_ms
-                                            .map(|e| (e - lap.start_utc_ms) as f64 / 1000.0)
-                                            .unwrap_or(0.0);
-                                        let lbl = format!(
-                                            "{} {} ({:.2}s)",
-                                            if is_sel { "-" } else { "+" },
-                                            crate::workspace::compact_lap_name(&lap.name),
-                                            dur_s
-                                        );
-                                        if ui.selectable_label(is_sel, lbl).clicked() {
-                                            action_queue.push(action::AppAction::FocusAnnotation {
-                                                annotation_id: lap.id.clone(),
-                                                start_utc_ms: lap.start_utc_ms,
-                                                end_utc_ms: lap.end_utc_ms,
-                                                toggle_compare: true,
-                                            });
-                                        }
+                                    if ui.selectable_label(is_sel, lbl).clicked() {
+                                        action_queue.push(action::AppAction::FocusAnnotation {
+                                            annotation_id: lap.id.clone(),
+                                            start_utc_ms: lap.start_utc_ms,
+                                            end_utc_ms: lap.end_utc_ms,
+                                            toggle_compare: true,
+                                        });
                                     }
                                 }
-                            });
-                    })
-                    .0
-                    .on_hover_text("Add or remove any lap from any stint");
+                            }
+                        });
+                })
+                .0
+                .on_hover_text("Add or remove any lap from any stint");
 
                 if ui
                     .add_enabled(selected_ids.len() >= 2, egui::Button::new("Swap").small())
@@ -507,9 +508,8 @@ impl LapSummary {
                                     .on_hover_text("Reset corner distance zoom to full lap")
                                     .clicked()
                             {
-                                action_queue.push(
-                                    action::AppAction::SetComparisonDistanceWindow(None),
-                                );
+                                action_queue
+                                    .push(action::AppAction::SetComparisonDistanceWindow(None));
                             }
                         });
                     });
@@ -1455,10 +1455,7 @@ fn best_overlapping_stint(
 }
 
 fn format_stint_combo_label(s: &StintSummary) -> String {
-    let short = s
-        .name
-        .strip_prefix("Driving ")
-        .unwrap_or(s.name.as_str());
+    let short = s.name.strip_prefix("Driving ").unwrap_or(s.name.as_str());
     if s.lap_count > 0 {
         format!("{short} ({} laps)", s.lap_count)
     } else {
@@ -1704,7 +1701,10 @@ mod tests {
 
     #[test]
     fn compact_lap_name_and_short_signal_name_strip_redundant_suffixes() {
-        assert_eq!(crate::workspace::compact_lap_name("Lap 5 (29.88s)"), "Lap 5");
+        assert_eq!(
+            crate::workspace::compact_lap_name("Lap 5 (29.88s)"),
+            "Lap 5"
+        );
         assert_eq!(
             crate::workspace::compact_lap_name("Lap 11 (17.59s)"),
             "Lap 11"
@@ -1740,27 +1740,26 @@ mod tests {
         let mut w = LapSummary::new(1);
         w.filter_mode = LapFilterMode::AllRuns;
 
-        let measure_table_top_y = |router: &daqcore::router::VirtualTimelineRouter,
-                                   w: &mut LapSummary|
-         -> f32 {
-            let view = workspace_view::WorkspaceDataView::new(router);
-            let mut actions = Vec::new();
-            let raw_input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(460.0, 320.0),
-                )),
-                ..Default::default()
-            };
-            let mut end_y = 0.0_f32;
-            let _ = ctx.run(raw_input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let _ = w.show(ui, &view, &mut actions);
-                    end_y = ui.min_rect().height();
+        let measure_table_top_y =
+            |router: &daqcore::router::VirtualTimelineRouter, w: &mut LapSummary| -> f32 {
+                let view = workspace_view::WorkspaceDataView::new(router);
+                let mut actions = Vec::new();
+                let raw_input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(460.0, 320.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut end_y = 0.0_f32;
+                let _ = ctx.run(raw_input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = w.show(ui, &view, &mut actions);
+                        end_y = ui.min_rect().height();
+                    });
                 });
-            });
-            end_y
-        };
+                end_y
+            };
 
         let h0 = measure_table_top_y(&router, &mut w);
         for i in 1..=4 {
