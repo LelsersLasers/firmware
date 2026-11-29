@@ -773,11 +773,8 @@ impl ViewerState {
                 }
             }
             action::AppAction::StepComparisonOverlay { direction } => {
-                let selected: Vec<String> = self
-                    .router
-                    .timeline()
-                    .selected_annotation_ids()
-                    .to_vec();
+                let selected: Vec<String> =
+                    self.router.timeline().selected_annotation_ids().to_vec();
                 if selected.is_empty() {
                     return;
                 }
@@ -790,9 +787,7 @@ impl ViewerState {
                     return;
                 };
                 let ref_ann = all_anns.iter().find(|a| a.id == selected[0]);
-                let target_cat = ref_ann
-                    .map(|a| a.category.as_str())
-                    .unwrap_or("lap");
+                let target_cat = ref_ann.map(|a| a.category.as_str()).unwrap_or("lap");
                 let mut peers: Vec<&daqcore::storage::Annotation> = all_anns
                     .iter()
                     .filter(|a| {

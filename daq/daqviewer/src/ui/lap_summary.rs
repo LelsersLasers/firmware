@@ -348,10 +348,8 @@ impl LapSummary {
                     pill_frame.show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
-                            let (dot_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(8.0, 12.0),
-                                egui::Sense::hover(),
-                            );
+                            let (dot_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(8.0, 12.0), egui::Sense::hover());
                             ui.painter().circle_filled(dot_rect.center(), 3.6, col);
                             ui.label(
                                 egui::RichText::new(role)
@@ -415,9 +413,7 @@ impl LapSummary {
                             let mut sorted_laps = day_laps.clone();
                             sorted_laps.sort_by_key(|a| a.start_utc_ms);
                             for lap in sorted_laps {
-                                if !q.is_empty()
-                                    && !lap.name.to_ascii_lowercase().contains(&q)
-                                {
+                                if !q.is_empty() && !lap.name.to_ascii_lowercase().contains(&q) {
                                     continue;
                                 }
                                 let is_sel = selected_ids.iter().any(|id| id == &lap.id);

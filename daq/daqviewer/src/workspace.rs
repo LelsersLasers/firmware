@@ -9,7 +9,7 @@ pub const LAP_COMPARE_PALETTE: [eframe::egui::Color32; 6] = [
     eframe::egui::Color32::from_rgb(52, 211, 153), // CMP2 — Emerald
     eframe::egui::Color32::from_rgb(192, 132, 252), // CMP3 — Violet
     eframe::egui::Color32::from_rgb(251, 113, 133), // CMP4 — Rose
-    eframe::egui::Color32::from_rgb(250, 204, 21),  // CMP5 — Amber
+    eframe::egui::Color32::from_rgb(250, 204, 21), // CMP5 — Amber
 ];
 
 pub fn lap_compare_color(slot_index: usize) -> eframe::egui::Color32 {

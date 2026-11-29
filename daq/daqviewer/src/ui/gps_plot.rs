@@ -414,10 +414,16 @@ impl GpsPlot {
                         .unwrap_or(ann.start_utc_ms + 30_000)
                         .max(ann.start_utc_ms + 1_000);
                     let ann_res = gps_resolution_for_span(ann_end - ann_start);
-                    let c_lat =
-                        view.query_signal_range("gps_coordinates.latitude", ann_start..=ann_end, ann_res);
-                    let c_lon =
-                        view.query_signal_range("gps_coordinates.longitude", ann_start..=ann_end, ann_res);
+                    let c_lat = view.query_signal_range(
+                        "gps_coordinates.latitude",
+                        ann_start..=ann_end,
+                        ann_res,
+                    );
+                    let c_lon = view.query_signal_range(
+                        "gps_coordinates.longitude",
+                        ann_start..=ann_end,
+                        ann_res,
+                    );
                     let c_pts = filter_and_align_gps_points(
                         &c_lat,
                         &c_lon,
@@ -735,9 +741,7 @@ impl GpsPlot {
 
         let zoom_distance_window_m = view.comparison_distance_window_m();
         let comparison_playhead_markers: Vec<(walkers::Position, eframe::egui::Color32)> =
-            if has_compare_trails
-                && let Some(d_play) = playhead_distance_m
-            {
+            if has_compare_trails && let Some(d_play) = playhead_distance_m {
                 comparison_trails
                     .iter()
                     .filter_map(|ct| {

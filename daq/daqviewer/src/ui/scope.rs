@@ -1226,7 +1226,9 @@ impl Scope {
                                 .add(ui::scope_icons::toolbar_button(&format!(
                                     "{d0:.0}-{d1:.0}m ×"
                                 )))
-                                .on_hover_text("Reset corner distance zoom to full lap (or double-click plot)")
+                                .on_hover_text(
+                                    "Reset corner distance zoom to full lap (or double-click plot)",
+                                )
                                 .clicked()
                         {
                             view.request_comparison_distance_window(None);
@@ -1276,8 +1278,14 @@ impl Scope {
                                         .color(entries[1].color),
                                 );
                                 if let (Some(r_num), Some(c_num)) = (
-                                    ref_v.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()),
-                                    cmp_v.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()),
+                                    ref_v
+                                        .split_whitespace()
+                                        .next()
+                                        .and_then(|s| s.parse::<f64>().ok()),
+                                    cmp_v
+                                        .split_whitespace()
+                                        .next()
+                                        .and_then(|s| s.parse::<f64>().ok()),
                                 ) {
                                     let diff = c_num - r_num;
                                     ui.label(
@@ -2815,7 +2823,7 @@ mod tests {
         }
         let (d_lo, d_hi) = zoomed_win.expect("right-drag zooms shared comparison distance window");
         assert!(
-            d_lo >= 15.0 && d_lo <= 35.0 && d_hi >= 65.0 && d_hi <= 85.0,
+            (15.0..=35.0).contains(&d_lo) && (65.0..=85.0).contains(&d_hi),
             "expected zoomed distance window near (25..75m), got ({d_lo:.1}..{d_hi:.1}m)"
         );
     }

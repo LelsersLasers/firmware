@@ -1059,9 +1059,9 @@ impl XYScatter {
                             if in_corner != pass_in_corner {
                                 continue;
                             }
-                            let center = transform.position_from_point(
-                                &egui_plot::PlotPoint::new(x_vals[i], y_vals[i]),
-                            );
+                            let center = transform.position_from_point(&egui_plot::PlotPoint::new(
+                                x_vals[i], y_vals[i],
+                            ));
                             if !expanded_frame.contains(center) {
                                 continue;
                             }
@@ -1101,8 +1101,8 @@ impl XYScatter {
                 for (color, pts) in &cached.color_bins {
                     let col = *color;
                     for pt in pts {
-                        let center = transform
-                            .position_from_point(&egui_plot::PlotPoint::new(pt[0], pt[1]));
+                        let center =
+                            transform.position_from_point(&egui_plot::PlotPoint::new(pt[0], pt[1]));
                         if !expanded_frame.contains(center) {
                             continue;
                         }
@@ -1375,10 +1375,7 @@ impl XYScatter {
             if let Some((d0, d1)) = corner_win
                 && !cached.run_slices.is_empty()
             {
-                top_right_lines.push((
-                    format!("Corner: {d0:.0}-{d1:.0} m"),
-                    filter_text_col,
-                ));
+                top_right_lines.push((format!("Corner: {d0:.0}-{d1:.0} m"), filter_text_col));
             }
             if let Some(fit) = &cached.fit_result {
                 top_right_lines.push((fit.label.clone(), fit_text_col));
