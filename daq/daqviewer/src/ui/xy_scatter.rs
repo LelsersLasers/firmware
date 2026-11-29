@@ -379,9 +379,7 @@ impl XYScatter {
                     if ref_distance_lookup.is_none() && !lookup_ts.is_empty() {
                         ref_distance_lookup = Some((lookup_ts, lookup_ds));
                     }
-                    let color = ui::scope::CHANNEL_PALETTE
-                        [run_idx % ui::scope::CHANNEL_PALETTE.len()]
-                    .gamma_multiply(0.84);
+                    let color = crate::workspace::lap_compare_color(run_idx).gamma_multiply(0.88);
                     let pts: Vec<[f64; 2]> = rx
                         .iter()
                         .copied()
@@ -1035,47 +1033,109 @@ impl XYScatter {
             let expanded_frame = frame.expand(quad_r + 1.0);
             let painter = ui.painter_at(frame);
 
-            let total_pts: usize = cached.color_bins.iter().map(|(_, pts)| pts.len()).sum();
+            let corner_win = view.comparison_distance_window_m();
+            let total_pts: usize = if corner_win.is_some() && !cached.run_slices.is_empty() {
+                timestamps_ms.len()
+            } else {
+                cached.color_bins.iter().map(|(_, pts)| pts.len()).sum()
+            };
             let mut mesh = eframe::egui::Mesh::with_texture(circle_tex_id);
             mesh.vertices.reserve(total_pts * 4);
             mesh.indices.reserve(total_pts * 6);
-            for (color, pts) in &cached.color_bins {
-                let col = *color;
-                for pt in pts {
-                    let center =
-                        transform.position_from_point(&egui_plot::PlotPoint::new(pt[0], pt[1]));
-                    if !expanded_frame.contains(center) {
-                        continue;
+            if let Some((d0, d1)) = corner_win
+                && !cached.run_slices.is_empty()
+            {
+                // Draw dimmed out-of-corner points first, then vibrant in-corner points on top
+                for pass_in_corner in [false, true] {
+                    for slice in &cached.run_slices {
+                        let col = if pass_in_corner {
+                            slice.color
+                        } else {
+                            slice.color.gamma_multiply(0.16)
+                        };
+                        for i in slice.start_idx..slice.end_idx {
+                            let d = cached.distances_m.get(i).copied().unwrap_or(0.0);
+                            let in_corner = d >= d0 && d <= d1;
+                            if in_corner != pass_in_corner {
+                                continue;
+                            }
+                            let center = transform.position_from_point(
+                                &egui_plot::PlotPoint::new(x_vals[i], y_vals[i]),
+                            );
+                            if !expanded_frame.contains(center) {
+                                continue;
+                            }
+                            let base = mesh.vertices.len() as u32;
+                            mesh.vertices.push(eframe::egui::epaint::Vertex {
+                                pos: eframe::egui::pos2(center.x - quad_r, center.y - quad_r),
+                                uv: eframe::egui::pos2(0.0, 0.0),
+                                color: col,
+                            });
+                            mesh.vertices.push(eframe::egui::epaint::Vertex {
+                                pos: eframe::egui::pos2(center.x + quad_r, center.y - quad_r),
+                                uv: eframe::egui::pos2(1.0, 0.0),
+                                color: col,
+                            });
+                            mesh.vertices.push(eframe::egui::epaint::Vertex {
+                                pos: eframe::egui::pos2(center.x + quad_r, center.y + quad_r),
+                                uv: eframe::egui::pos2(1.0, 1.0),
+                                color: col,
+                            });
+                            mesh.vertices.push(eframe::egui::epaint::Vertex {
+                                pos: eframe::egui::pos2(center.x - quad_r, center.y + quad_r),
+                                uv: eframe::egui::pos2(0.0, 1.0),
+                                color: col,
+                            });
+                            mesh.indices.extend_from_slice(&[
+                                base,
+                                base + 1,
+                                base + 2,
+                                base,
+                                base + 2,
+                                base + 3,
+                            ]);
+                        }
                     }
-                    let base = mesh.vertices.len() as u32;
-                    mesh.vertices.push(eframe::egui::epaint::Vertex {
-                        pos: eframe::egui::pos2(center.x - quad_r, center.y - quad_r),
-                        uv: eframe::egui::pos2(0.0, 0.0),
-                        color: col,
-                    });
-                    mesh.vertices.push(eframe::egui::epaint::Vertex {
-                        pos: eframe::egui::pos2(center.x + quad_r, center.y - quad_r),
-                        uv: eframe::egui::pos2(1.0, 0.0),
-                        color: col,
-                    });
-                    mesh.vertices.push(eframe::egui::epaint::Vertex {
-                        pos: eframe::egui::pos2(center.x + quad_r, center.y + quad_r),
-                        uv: eframe::egui::pos2(1.0, 1.0),
-                        color: col,
-                    });
-                    mesh.vertices.push(eframe::egui::epaint::Vertex {
-                        pos: eframe::egui::pos2(center.x - quad_r, center.y + quad_r),
-                        uv: eframe::egui::pos2(0.0, 1.0),
-                        color: col,
-                    });
-                    mesh.indices.extend_from_slice(&[
-                        base,
-                        base + 1,
-                        base + 2,
-                        base,
-                        base + 2,
-                        base + 3,
-                    ]);
+                }
+            } else {
+                for (color, pts) in &cached.color_bins {
+                    let col = *color;
+                    for pt in pts {
+                        let center = transform
+                            .position_from_point(&egui_plot::PlotPoint::new(pt[0], pt[1]));
+                        if !expanded_frame.contains(center) {
+                            continue;
+                        }
+                        let base = mesh.vertices.len() as u32;
+                        mesh.vertices.push(eframe::egui::epaint::Vertex {
+                            pos: eframe::egui::pos2(center.x - quad_r, center.y - quad_r),
+                            uv: eframe::egui::pos2(0.0, 0.0),
+                            color: col,
+                        });
+                        mesh.vertices.push(eframe::egui::epaint::Vertex {
+                            pos: eframe::egui::pos2(center.x + quad_r, center.y - quad_r),
+                            uv: eframe::egui::pos2(1.0, 0.0),
+                            color: col,
+                        });
+                        mesh.vertices.push(eframe::egui::epaint::Vertex {
+                            pos: eframe::egui::pos2(center.x + quad_r, center.y + quad_r),
+                            uv: eframe::egui::pos2(1.0, 1.0),
+                            color: col,
+                        });
+                        mesh.vertices.push(eframe::egui::epaint::Vertex {
+                            pos: eframe::egui::pos2(center.x - quad_r, center.y + quad_r),
+                            uv: eframe::egui::pos2(0.0, 1.0),
+                            color: col,
+                        });
+                        mesh.indices.extend_from_slice(&[
+                            base,
+                            base + 1,
+                            base + 2,
+                            base,
+                            base + 2,
+                            base + 3,
+                        ]);
+                    }
                 }
             }
             if !mesh.is_empty() {
@@ -1312,6 +1372,14 @@ impl XYScatter {
                 eframe::egui::Color32::from_rgb(3, 105, 161)
             };
             let mut top_right_lines: Vec<(String, eframe::egui::Color32)> = Vec::new();
+            if let Some((d0, d1)) = corner_win
+                && !cached.run_slices.is_empty()
+            {
+                top_right_lines.push((
+                    format!("Corner: {d0:.0}-{d1:.0} m"),
+                    filter_text_col,
+                ));
+            }
             if let Some(fit) = &cached.fit_result {
                 top_right_lines.push((fit.label.clone(), fit_text_col));
             }
