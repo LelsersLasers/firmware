@@ -798,8 +798,17 @@ impl Scope {
                             (ann_end_ms - ann_start_ms).max(1),
                             width_px,
                         );
-                        let style = line_styles[lap_idx % line_styles.len()];
-                        let trace_color = ch.color;
+                        let color_by_lap = self.channels.len() == 1;
+                        let style = if color_by_lap {
+                            egui_plot::LineStyle::Solid
+                        } else {
+                            line_styles[lap_idx % line_styles.len()]
+                        };
+                        let trace_color = if color_by_lap {
+                            crate::workspace::lap_compare_color(lap_idx)
+                        } else {
+                            ch.color
+                        };
 
                         if is_lap_delta_signal(&ch.signal_id)
                             && self.x_axis_mode == ScopeXAxisMode::TrackDistance
@@ -1211,13 +1220,83 @@ impl Scope {
                         self.search_query.clear();
                     }
                     if is_comparison {
-                        ui.label(
-                            eframe::egui::RichText::new(format!(
-                                "Comparing ({})",
-                                comparison_annotations.len()
-                            ))
-                            .small(),
-                        );
+                        if let Some((d0, d1)) = view.comparison_distance_window_m()
+                            && self.x_axis_mode == ScopeXAxisMode::TrackDistance
+                            && ui
+                                .add(ui::scope_icons::toolbar_button(&format!(
+                                    "{d0:.0}-{d1:.0}m ×"
+                                )))
+                                .on_hover_text("Reset corner distance zoom to full lap (or double-click plot)")
+                                .clicked()
+                        {
+                            view.request_comparison_distance_window(None);
+                        }
+                        if self.channels.len() == 1 && entries.len() >= 2 {
+                            let ch = &self.channels[0];
+                            if is_lap_delta_signal(&ch.signal_id) {
+                                if let Some(val_str) = entries[1].value.as_deref() {
+                                    let is_losing = val_str
+                                        .split_whitespace()
+                                        .next()
+                                        .and_then(|s| s.parse::<f64>().ok())
+                                        .is_some_and(|v| v > 0.005);
+                                    let is_gaining = val_str
+                                        .split_whitespace()
+                                        .next()
+                                        .and_then(|s| s.parse::<f64>().ok())
+                                        .is_some_and(|v| v < -0.005);
+                                    let delta_col = if is_losing {
+                                        eframe::egui::Color32::from_rgb(239, 68, 68)
+                                    } else if is_gaining {
+                                        eframe::egui::Color32::from_rgb(34, 197, 94)
+                                    } else {
+                                        ui.visuals().weak_text_color()
+                                    };
+                                    ui.label(
+                                        eframe::egui::RichText::new(format!("Δ {val_str}"))
+                                            .monospace()
+                                            .strong()
+                                            .size(10.5)
+                                            .color(delta_col),
+                                    );
+                                }
+                            } else {
+                                let ref_v = entries[0].value.as_deref().unwrap_or("--");
+                                let cmp_v = entries[1].value.as_deref().unwrap_or("--");
+                                ui.label(
+                                    eframe::egui::RichText::new(format!("R {ref_v}"))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(entries[0].color),
+                                );
+                                ui.label(
+                                    eframe::egui::RichText::new(format!("C {cmp_v}"))
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(entries[1].color),
+                                );
+                                if let (Some(r_num), Some(c_num)) = (
+                                    ref_v.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()),
+                                    cmp_v.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()),
+                                ) {
+                                    let diff = c_num - r_num;
+                                    ui.label(
+                                        eframe::egui::RichText::new(format!("Δ {diff:+.2}"))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(ui.visuals().weak_text_color()),
+                                    );
+                                }
+                            }
+                        } else {
+                            ui.label(
+                                eframe::egui::RichText::new(format!(
+                                    "Comparing ({})",
+                                    comparison_annotations.len()
+                                ))
+                                .small(),
+                            );
+                        }
                     }
                     if self.x_axis_mode != ScopeXAxisMode::UtcTime
                         && ui
@@ -2639,6 +2718,16 @@ mod tests {
             "Lap delta scope must populate primary_distance_lookup in TrackDistance compare mode"
         );
         assert_eq!(cached.comparison_distance_lookups.len(), 2);
+        // Single-channel comparison scope uses unified Color-by-Lap palette
+        assert_eq!(cached.mapped_traces.len(), 2);
+        assert_eq!(
+            cached.mapped_traces[0].color,
+            crate::workspace::lap_compare_color(0)
+        );
+        assert_eq!(
+            cached.mapped_traces[1].color,
+            crate::workspace::lap_compare_color(1)
+        );
 
         let frame = delta_scope.plot_frames[0];
         let click_pos = frame.center();
@@ -2682,6 +2771,52 @@ mod tests {
         assert!(
             target_ms >= base_ms + 3_000 && target_ms <= base_ms + 7_000,
             "expected scrubbed timestamp near mid-lap, got {target_ms} (base={base_ms})"
+        );
+
+        // Right-click box-zoom in TrackDistance comparison mode requests shared corner distance window
+        let p_lo = egui::pos2(frame.left() + frame.width() * 0.25, frame.center().y);
+        let p_hi = egui::pos2(frame.left() + frame.width() * 0.75, frame.center().y);
+        let mut zoomed_win = None;
+        for events in [
+            vec![Event::PointerMoved(p_lo)],
+            vec![Event::PointerButton {
+                pos: p_lo,
+                button: PointerButton::Secondary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+            vec![Event::PointerMoved(p_hi)],
+            vec![Event::PointerButton {
+                pos: p_hi,
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        ] {
+            let step_view = workspace_view::WorkspaceDataView::new(&router);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 300.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = delta_scope.show(ui, &step_view);
+                    });
+                },
+            );
+            if let Some(req) = step_view.requested_comparison_distance_window() {
+                zoomed_win = req;
+            }
+        }
+        let (d_lo, d_hi) = zoomed_win.expect("right-drag zooms shared comparison distance window");
+        assert!(
+            d_lo >= 15.0 && d_lo <= 35.0 && d_hi >= 65.0 && d_hi <= 85.0,
+            "expected zoomed distance window near (25..75m), got ({d_lo:.1}..{d_hi:.1}m)"
         );
     }
 }

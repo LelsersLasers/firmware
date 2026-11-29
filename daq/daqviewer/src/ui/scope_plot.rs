@@ -489,6 +489,22 @@ impl Scope {
                     .offset((mark.value * 1000.0).round() as i64)
                     .label(),
             });
+        let is_dist_compare = is_comparison && x_mode == ScopeXAxisMode::TrackDistance;
+        let (view_min_x, view_max_x) = if is_dist_compare {
+            view.comparison_distance_window_m()
+                .map(|(lo, hi)| {
+                    let a = lo.clamp(0.0, max_x);
+                    let b = hi.clamp(0.0, max_x);
+                    if (b - a).abs() >= 2.0 {
+                        (a.min(b), a.max(b))
+                    } else {
+                        (0.0, max_x)
+                    }
+                })
+                .unwrap_or((0.0, max_x))
+        } else {
+            (0.0, max_x)
+        };
         let window_s = ((end_ms - start_ms).max(1) as f64) / 1000.0;
         // egui_plot derives grid strokes from the UI text color. Keep the
         // grid and axis annotations subdued without dimming explicit trace colors.
@@ -496,7 +512,7 @@ impl Scope {
         let grid_color = ui.visuals().text_color().gamma_multiply(0.25);
         ui.visuals_mut().override_text_color = Some(grid_color);
         let response = plot.show(ui, |plot| {
-            plot.set_plot_bounds_x(0.0..=max_x);
+            plot.set_plot_bounds_x(view_min_x..=view_max_x);
             plot.set_plot_bounds_y(active_min..=active_max);
             for (index, trace) in cached.mapped_traces.iter().enumerate() {
                 let channel_index = index / traces_per_channel;
@@ -649,23 +665,28 @@ impl Scope {
             let blocked =
                 egui::Popup::is_any_open(plot.ctx()) || legend_interaction || dragging_signal;
             let mut pointer_time = None;
+            let mut pointer_x = None;
             let mut pointer_y = None;
             if !blocked
                 && plot.response().hovered()
                 && let Some(point) = plot.pointer_coordinate()
             {
+                pointer_x = Some(point.x);
                 pointer_y = Some(point.y);
                 if let Some(time) = to_ms(point.x.clamp(0.0, max_x)) {
                     view.set_hover_utc_ms(Some(time));
                     pointer_time = Some(time);
                     if x_mode == ScopeXAxisMode::TrackDistance {
-                        view.set_hover_distance_m(Some(point.x));
+                        view.set_hover_distance_m(Some(point.x.clamp(0.0, max_x)));
                     }
                 }
             }
             if !blocked && !self.measurements.enabled && plot.response().double_clicked() {
                 next_y_override = None;
                 plot.set_plot_bounds_y(cached.primary_min..=cached.primary_max);
+                if is_dist_compare {
+                    view.request_comparison_distance_window(None);
+                }
             }
             if !blocked && plot.response().hovered() && !captured {
                 let (scroll, zoom, shift) = plot.ctx().input(|input| {
@@ -685,12 +706,41 @@ impl Scope {
                     let fraction = (y - active_min) / (active_max - active_min).max(1e-9);
                     let lo = y - fraction * span;
                     next_y_override = Some((lo, lo + span));
+                } else if is_dist_compare {
+                    let zoom_factor = if (zoom - 1.0).abs() > 1e-3 {
+                        Some((1.0 / f64::from(zoom)).clamp(0.25, 4.0))
+                    } else if scroll.y != 0.0 {
+                        Some(ui::scroll_zoom_factor(scroll.y))
+                    } else {
+                        None
+                    };
+                    let cur_span = (view_max_x - view_min_x).max(1.0);
+                    if let Some(factor) = zoom_factor {
+                        let new_span = (cur_span * factor).clamp(5.0, max_x.max(5.0));
+                        if new_span >= max_x * 0.985 {
+                            view.request_comparison_distance_window(None);
+                        } else {
+                            let ax = pointer_x
+                                .or(playhead_x)
+                                .unwrap_or(0.5 * (view_min_x + view_max_x))
+                                .clamp(view_min_x, view_max_x);
+                            let frac = ((ax - view_min_x) / cur_span).clamp(0.0, 1.0);
+                            let lo = (ax - frac * new_span).clamp(0.0, (max_x - new_span).max(0.0));
+                            let hi = (lo + new_span).min(max_x);
+                            view.request_comparison_distance_window(Some((lo, hi)));
+                        }
+                    } else if scroll.x.abs() > 0.5 && cur_span < max_x * 0.99 {
+                        let dx = -(scroll.x as f64) / frame.width().max(1.0) as f64 * cur_span;
+                        let lo = (view_min_x + dx).clamp(0.0, (max_x - cur_span).max(0.0));
+                        let hi = (lo + cur_span).min(max_x);
+                        view.request_comparison_distance_window(Some((lo, hi)));
+                    }
                 } else if (zoom - 1.0).abs() > 1e-3 {
                     view.request_zoom_around_ms(anchor, (1.0 / f64::from(zoom)).clamp(0.25, 4.0));
                 } else if scroll.y != 0.0 {
                     view.request_zoom_around_ms(anchor, ui::scroll_zoom_factor(scroll.y));
                 }
-                if scroll.x.abs() > 0.5 {
+                if !is_dist_compare && scroll.x.abs() > 0.5 {
                     view.request_pan_delta_ms(
                         (-(scroll.x as f64) / frame.width().max(1.0) as f64
                             * (end_ms - start_ms) as f64)
@@ -707,6 +757,7 @@ impl Scope {
                 &to_ms,
                 &to_x,
                 max_x,
+                is_dist_compare.then_some((view_min_x, view_max_x)),
                 blocked || !plot.response().contains_pointer(),
             );
         });
@@ -776,17 +827,83 @@ impl Scope {
             );
         }
         let frame = *response.transform.frame();
+        if is_dist_compare {
+            let mut variance_mesh = egui::Mesh::default();
+            let transform = &response.transform;
+            for (index, trace) in cached.mapped_traces.iter().enumerate() {
+                let channel_index = index / traces_per_channel;
+                let lap_idx = index % traces_per_channel;
+                if lap_idx != 1 {
+                    continue;
+                }
+                let Some(channel) = self.channels.get(channel_index) else {
+                    continue;
+                };
+                if channel.signal_id.trim() != LAP_TIME_DELTA_SIGNAL
+                    || self.config.lane(&channel.signal_id) != lane
+                    || !visible[channel_index]
+                    || trace.mean_points.len() < 2
+                {
+                    continue;
+                }
+                let tf = cached.unit_transforms[trace.unit_idx];
+                let y_zero_plot = tf.phys_to_plot(0.0);
+                for win in trace.mean_points.windows(2) {
+                    let [x0, y0] = win[0];
+                    let [x1, y1] = win[1];
+                    if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+                        continue;
+                    }
+                    if x1 < view_min_x || x0 > view_max_x {
+                        continue;
+                    }
+                    let mid_phys = 0.5 * (tf.plot_to_phys(y0) + tf.plot_to_phys(y1));
+                    let fill_col = if mid_phys >= 0.0 {
+                        Color32::from_rgba_unmultiplied(239, 68, 68, 42)
+                    } else {
+                        Color32::from_rgba_unmultiplied(34, 197, 94, 42)
+                    };
+                    let p0 = transform.position_from_point(&egui_plot::PlotPoint::new(x0, y0));
+                    let p1 = transform.position_from_point(&egui_plot::PlotPoint::new(x1, y1));
+                    let z1 =
+                        transform.position_from_point(&egui_plot::PlotPoint::new(x1, y_zero_plot));
+                    let z0 =
+                        transform.position_from_point(&egui_plot::PlotPoint::new(x0, y_zero_plot));
+                    let base = variance_mesh.vertices.len() as u32;
+                    for pos in [p0, p1, z1, z0] {
+                        variance_mesh.vertices.push(egui::epaint::Vertex {
+                            pos,
+                            uv: egui::epaint::WHITE_UV,
+                            color: fill_col,
+                        });
+                    }
+                    variance_mesh.indices.extend_from_slice(&[
+                        base,
+                        base + 1,
+                        base + 2,
+                        base,
+                        base + 2,
+                        base + 3,
+                    ]);
+                }
+            }
+            if !variance_mesh.is_empty() {
+                ui.painter_at(frame).add(egui::Shape::mesh(variance_mesh));
+            }
+        }
         {
             let painter = ui.painter_at(frame);
             let theme = ui::theme::get_theme(ui.ctx());
-            let playhead_x = to_x(view.timeline.setpoint_utc_ms()).map(|x| x.clamp(0.0, max_x));
+            let playhead_x = to_x(view.timeline.setpoint_utc_ms())
+                .map(|x| x.clamp(0.0, max_x))
+                .filter(|&x| x >= view_min_x && x <= view_max_x);
             let hover_x = if x_mode == ScopeXAxisMode::TrackDistance {
                 view.hover_distance_m()
                     .or_else(|| view.hover_utc_ms().and_then(&to_x))
             } else {
                 view.hover_utc_ms().and_then(&to_x)
             }
-            .filter(|&x| x >= 0.0 && x <= max_x);
+            .filter(|&x| x >= view_min_x && x <= view_max_x);
 
             // Draw trace intersection markers at playhead and hover cursor so points are easy to match
             for (cursor_x, ring_color, radius) in [
