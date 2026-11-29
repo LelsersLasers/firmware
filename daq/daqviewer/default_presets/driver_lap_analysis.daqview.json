@@ -20,7 +20,7 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Time Delta (Variance) vs Distance",
+                "title": "Time Delta",
                 "x_mode": "track_distance",
                 "speed_signal_id": "vd.speed_mps",
                 "channels": [
@@ -35,7 +35,7 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Energy & Velocity Delta vs Distance",
+                "title": "Energy & Vel Delta",
                 "x_mode": "track_distance",
                 "speed_signal_id": "vd.speed_mps",
                 "channels": [
@@ -48,7 +48,7 @@
           {
             "type": "pane",
             "widget": "scope",
-            "title": "Speed vs Distance",
+            "title": "Speed",
             "x_mode": "track_distance",
             "speed_signal_id": "vd.speed_mps",
             "channels": [
@@ -58,7 +58,7 @@
           {
             "type": "pane",
             "widget": "scope",
-            "title": "Throttle & Brake vs Distance",
+            "title": "Pedals",
             "x_mode": "track_distance",
             "speed_signal_id": "vd.speed_mps",
             "channels": [
@@ -73,7 +73,7 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Steering Angle vs Distance",
+                "title": "Steering",
                 "x_mode": "track_distance",
                 "speed_signal_id": "vd.speed_mps",
                 "channels": [
@@ -83,7 +83,7 @@
               {
                 "type": "pane",
                 "widget": "scope",
-                "title": "Combined G & Steering Rate vs Distance",
+                "title": "G & Steer Rate",
                 "x_mode": "track_distance",
                 "speed_signal_id": "vd.speed_mps",
                 "channels": [
@@ -103,7 +103,7 @@
           {
             "type": "pane",
             "widget": "lap_summary",
-            "title": "Laps & Data Sources",
+            "title": "Laps",
             "filter_mode": "laps_only"
           },
           {
@@ -118,21 +118,21 @@
                   {
                     "type": "pane",
                     "widget": "gps_plot",
-                    "title": "GPS Track: Speed",
+                    "title": "Track: Speed",
                     "color_signal": "vd.speed_mps",
                     "max_distance_meters": 500.0
                   },
                   {
                     "type": "pane",
                     "widget": "gps_plot",
-                    "title": "GPS Track: Ax",
+                    "title": "Track: Ax",
                     "color_signal": "IMU_acceleration.X_axis",
                     "max_distance_meters": 500.0
                   },
                   {
                     "type": "pane",
                     "widget": "gps_plot",
-                    "title": "GPS Track: Ay",
+                    "title": "Track: Ay",
                     "color_signal": "IMU_acceleration.Y_axis",
                     "max_distance_meters": 500.0
                   }
@@ -145,7 +145,7 @@
                   {
                     "type": "pane",
                     "widget": "xy_scatter",
-                    "title": "G-G Diagram (Compare)",
+                    "title": "G-G",
                     "x_signal": "IMU_acceleration.Y_axis",
                     "y_signal": "IMU_acceleration.X_axis",
                     "z_color_signal": "vd.speed_mps",
