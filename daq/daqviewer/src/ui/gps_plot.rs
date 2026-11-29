@@ -610,9 +610,9 @@ impl GpsPlot {
                 if ui
                     .add_enabled(
                         self.map_memory.detached().is_some(),
-                        eframe::egui::Button::new("Recenter").small(),
+                        eframe::egui::Button::new("Fit").small(),
                     )
-                    .on_hover_text("Snap map camera back to vehicle position")
+                    .on_hover_text("Recenter map camera on vehicle position")
                     .clicked()
                 {
                     self.map_memory.follow_my_position();

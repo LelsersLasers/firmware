@@ -795,28 +795,29 @@ impl LapSummary {
         let mut next_sort = None;
         let mut row_action: Option<RowClickAction> = None;
 
+        let table_avail_w = ui.available_width();
         egui::ScrollArea::horizontal()
             .id_salt(("lap_summary_hscroll", self.instance_num))
             .show(ui, |ui| {
+                ui.set_min_width(table_avail_w);
                 use egui_extras::{Column, TableBuilder};
                 let mut table = TableBuilder::new(ui)
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     .column(Column::exact(22.0)) // R (Reference)
-                    .column(Column::exact(24.0)) // + (Overlay)
-                    .column(Column::initial(88.0).at_least(72.0)); // Lap / Run
-                if show_stint_drilldown {
-                    table = table.column(Column::initial(64.0).at_least(56.0)); // Laps drill-down
-                }
-                table = table
-                    .column(Column::initial(50.0).at_least(44.0)) // Time
-                    .column(Column::initial(54.0).at_least(46.0)) // Δ Ref / Δ Best
-                    .column(Column::initial(46.0).at_least(40.0)) // Dist
-                    .column(Column::initial(48.0).at_least(42.0)) // Net Wh
-                    .column(Column::initial(54.0).at_least(46.0)); // Max |Ay|
+                    .column(Column::exact(24.0)); // + (Overlay)
                 if show_full {
+                    table = table.column(Column::initial(88.0).at_least(72.0)); // Lap / Run
+                    if show_stint_drilldown {
+                        table = table.column(Column::initial(64.0).at_least(56.0)); // Laps drill-down
+                    }
                     table = table
+                        .column(Column::initial(54.0).at_least(46.0)) // Time
+                        .column(Column::initial(58.0).at_least(48.0)) // Δ Ref / Δ Best
+                        .column(Column::initial(50.0).at_least(42.0)) // Dist
+                        .column(Column::initial(50.0).at_least(42.0)) // Net Wh
+                        .column(Column::initial(58.0).at_least(48.0)) // Max |Ay|
                         .column(Column::initial(72.0).at_least(62.0)) // Avg/Max m/s
                         .column(Column::initial(48.0).at_least(42.0)) // Pack %
                         .column(Column::initial(52.0).at_least(44.0)) // Regen %
@@ -824,7 +825,20 @@ impl LapSummary {
                         .column(Column::initial(96.0).at_least(80.0)) // Ay/Ax/Brk g
                         .column(Column::initial(88.0).at_least(76.0)) // Cst/Brk/Ovl%
                         .column(Column::initial(92.0).at_least(78.0)) // Pack/IGBT/Mot
-                        .column(Column::initial(38.0).at_least(34.0)); // Flts
+                        .column(Column::remainder().at_least(38.0)); // Flts
+                } else {
+                    // Fill 100% of available pane width cleanly with proportional columns
+                    let flex_w = (table_avail_w - 64.0).max(340.0);
+                    table = table.column(Column::initial((flex_w * 0.24).max(76.0)).at_least(72.0));
+                    if show_stint_drilldown {
+                        table = table.column(Column::initial(66.0).at_least(56.0));
+                    }
+                    table = table
+                        .column(Column::remainder().at_least(48.0)) // Time
+                        .column(Column::remainder().at_least(52.0)) // Δ Ref / Δ Best
+                        .column(Column::remainder().at_least(44.0)) // Dist
+                        .column(Column::remainder().at_least(44.0)) // Net Wh
+                        .column(Column::remainder().at_least(52.0)); // Max |Ay|
                 }
 
                 table
@@ -1047,15 +1061,18 @@ impl LapSummary {
                                     } else {
                                         row.name.as_str()
                                     };
-                                    let label = egui::RichText::new(display_name)
+                                    let mut label = egui::RichText::new(display_name)
                                         .font(mono.clone())
                                         .color(if let Some(col) = slot_color {
                                             col
                                         } else if is_best {
-                                            Color32::from_rgb(52, 211, 153)
+                                            Color32::from_rgb(22, 163, 74)
                                         } else {
                                             ui.visuals().text_color()
                                         });
+                                    if is_selected {
+                                        label = label.strong();
+                                    }
                                     let tip = if selected_ids.is_empty() {
                                         format!(
                                             "{}\nClick to inspect · Click R or + to compare",
@@ -1067,8 +1084,17 @@ impl LapSummary {
                                             row.name
                                         )
                                     };
+                                    let btn = if let Some(col) = slot_color {
+                                        egui::Button::new(label)
+                                            .fill(col.gamma_multiply(0.14))
+                                            .stroke(egui::Stroke::NONE)
+                                            .corner_radius(3.0)
+                                    } else {
+                                        egui::Button::new(label).frame(false)
+                                    };
                                     let resp = ui
-                                        .selectable_label(is_selected, label)
+                                        .add(btn)
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .on_hover_text(tip);
                                     if resp.clicked()
                                         && let Some(id) = &row.annotation_id
