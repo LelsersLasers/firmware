@@ -81,6 +81,8 @@ pub struct LapSummary {
     last_viewport_range: Option<(i64, i64)>,
     sort_col: SortColumn,
     sort_asc: bool,
+    show_full_kpis: bool,
+    add_lap_search: String,
     cached: Option<CachedLapSummary>,
 }
 
@@ -96,6 +98,8 @@ impl LapSummary {
             last_viewport_range: None,
             sort_col: SortColumn::Chronological,
             sort_asc: true,
+            show_full_kpis: false,
+            add_lap_search: String::new(),
             cached: None,
         }
     }
@@ -121,6 +125,8 @@ impl LapSummary {
             last_viewport_range: None,
             sort_col: SortColumn::Chronological,
             sort_asc: true,
+            show_full_kpis: false,
+            add_lap_search: String::new(),
             cached: None,
         }
     }
@@ -302,7 +308,177 @@ impl LapSummary {
             )
         });
 
-        // Compact control bar
+        // 1. MoTeC-style Active Data Sources Bar (color-coded REF / CMP chips + 1-click Add/Swap/Step)
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let active_anns: Vec<&daqcore::storage::Annotation> = selected_ids
+                .iter()
+                .filter_map(|id| all_anns.iter().find(|a| &a.id == id))
+                .collect();
+
+            if active_anns.is_empty() {
+                ui.label(
+                    egui::RichText::new("Data Sources: click R (Reference) or + (Overlay) below")
+                        .small()
+                        .weak(),
+                );
+            } else {
+                let ref_dur_s = active_anns.first().and_then(|a| {
+                    a.end_utc_ms
+                        .map(|e| (e - a.start_utc_ms).max(0) as f64 / 1000.0)
+                });
+                for (slot, ann) in active_anns.iter().enumerate() {
+                    let col = crate::workspace::lap_compare_color(slot);
+                    let role = if slot == 0 { "REF" } else { "CMP" };
+                    let dur_s = ann
+                        .end_utc_ms
+                        .map(|e| (e - ann.start_utc_ms).max(0) as f64 / 1000.0);
+                    let delta_suffix = if slot > 0
+                        && let (Some(d), Some(rd)) = (dur_s, ref_dur_s)
+                    {
+                        format!(" ({:+.2}s)", d - rd)
+                    } else {
+                        String::new()
+                    };
+                    let pill_frame = egui::Frame::NONE
+                        .fill(col.gamma_multiply(0.16))
+                        .stroke(egui::Stroke::new(1.0_f32, col.gamma_multiply(0.75)))
+                        .corner_radius(4.0)
+                        .inner_margin(egui::Margin::symmetric(5, 2));
+                    pill_frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (dot_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(8.0, 12.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().circle_filled(dot_rect.center(), 3.6, col);
+                            ui.label(
+                                egui::RichText::new(role)
+                                    .monospace()
+                                    .strong()
+                                    .size(9.5)
+                                    .color(col),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{}{delta_suffix}", ann.name))
+                                    .monospace()
+                                    .size(10.0),
+                            );
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new("×").size(10.0))
+                                        .frame(false),
+                                )
+                                .on_hover_text("Remove from active comparison")
+                                .clicked()
+                            {
+                                action_queue.push(action::AppAction::FocusAnnotation {
+                                    annotation_id: ann.id.clone(),
+                                    start_utc_ms: ann.start_utc_ms,
+                                    end_utc_ms: ann.end_utc_ms,
+                                    toggle_compare: true,
+                                });
+                            }
+                        });
+                    });
+                }
+            }
+
+            // `+ Add Lap` cross-stint searchable picker popover
+            egui::containers::menu::MenuButton::new(
+                egui::RichText::new("+ Add Lap").strong().size(10.5),
+            )
+            .config(
+                egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+            )
+            .ui(ui, |ui| {
+                ui.set_min_width(240.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.add_lap_search)
+                        .hint_text("Filter laps across all stints...")
+                        .desired_width(230.0),
+                );
+                ui.separator();
+                let q = self.add_lap_search.trim().to_ascii_lowercase();
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        if day_laps.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No detected laps yet — click Detect Laps.")
+                                    .small()
+                                    .weak(),
+                            );
+                        } else {
+                            let mut sorted_laps = day_laps.clone();
+                            sorted_laps.sort_by_key(|a| a.start_utc_ms);
+                            for lap in sorted_laps {
+                                if !q.is_empty()
+                                    && !lap.name.to_ascii_lowercase().contains(&q)
+                                {
+                                    continue;
+                                }
+                                let is_sel = selected_ids.iter().any(|id| id == &lap.id);
+                                let dur_s = lap
+                                    .end_utc_ms
+                                    .map(|e| (e - lap.start_utc_ms) as f64 / 1000.0)
+                                    .unwrap_or(0.0);
+                                let lbl = format!(
+                                    "{} {} ({:.2}s)",
+                                    if is_sel { "-" } else { "+" },
+                                    lap.name,
+                                    dur_s
+                                );
+                                if ui.selectable_label(is_sel, lbl).clicked() {
+                                    action_queue.push(action::AppAction::FocusAnnotation {
+                                        annotation_id: lap.id.clone(),
+                                        start_utc_ms: lap.start_utc_ms,
+                                        end_utc_ms: lap.end_utc_ms,
+                                        toggle_compare: true,
+                                    });
+                                }
+                            }
+                        }
+                    });
+            });
+
+            if selected_ids.len() >= 2
+                && ui
+                    .small_button("Swap")
+                    .on_hover_text("Swap Reference (REF) and primary Overlay (CMP) laps")
+                    .clicked()
+            {
+                action_queue.push(action::AppAction::SwapComparisonReference);
+            }
+            if !selected_ids.is_empty() {
+                if ui
+                    .small_button("<")
+                    .on_hover_text("Previous comparison lap (P)")
+                    .clicked()
+                {
+                    action_queue.push(action::AppAction::StepComparisonOverlay { direction: -1 });
+                }
+                if ui
+                    .small_button(">")
+                    .on_hover_text("Next comparison lap (N)")
+                    .clicked()
+                {
+                    action_queue.push(action::AppAction::StepComparisonOverlay { direction: 1 });
+                }
+            }
+            if let Some((d0, d1)) = view.comparison_distance_window_m()
+                && ui
+                    .small_button(format!("Zoom: {d0:.0}-{d1:.0}m ×"))
+                    .on_hover_text("Reset corner distance zoom to full lap")
+                    .clicked()
+            {
+                action_queue.push(action::AppAction::SetComparisonDistanceWindow(None));
+            }
+        });
+
+        // 2. Compact control bar
         let mut copy_csv = false;
         let mut compare_top_two = false;
         let mut jump_to_stint: Option<StintSummary> = None;
@@ -332,7 +508,7 @@ impl LapSummary {
                 };
                 egui::ComboBox::from_id_salt(("lap_summary_stint_picker", self.instance_num))
                     .selected_text(combo_label)
-                    .width(210.0)
+                    .width(195.0)
                     .show_ui(ui, |ui| {
                         let is_all = active_stint.is_none();
                         if ui
@@ -359,7 +535,7 @@ impl LapSummary {
 
             ui.separator();
             let detect_label = if active_stint.as_ref().is_some_and(|s| s.lap_count > 0) {
-                "Re-detect Laps"
+                "Re-detect"
             } else {
                 "Detect Laps"
             };
@@ -383,16 +559,23 @@ impl LapSummary {
             }
             if ann_row_count >= 2
                 && ui
-                    .small_button("Compare Best 2")
-                    .on_hover_text("Overlay the 2 fastest laps (or longest stints) in Scope, Delta & Scatter plots")
+                    .small_button("Best 2")
+                    .on_hover_text("Overlay the 2 fastest laps (or longest stints) across all plots")
                     .clicked()
             {
                 compare_top_two = true;
             }
-            if !selected_ids.is_empty() && ui.small_button("Clear Compare").clicked() {
+            if !selected_ids.is_empty() && ui.small_button("Clear").clicked() {
                 action_queue.push(action::AppAction::ClearComparisonSelection);
             }
-            if has_any_rows && ui.small_button("Copy CSV").clicked() {
+            if ui
+                .selectable_label(self.show_full_kpis, "Full KPIs")
+                .on_hover_text("Toggle extended powertrain, thermal & driver KPI columns")
+                .clicked()
+            {
+                self.show_full_kpis = !self.show_full_kpis;
+            }
+            if has_any_rows && ui.small_button("CSV").on_hover_text("Copy table as CSV").clicked() {
                 copy_csv = true;
             }
         });
@@ -575,12 +758,36 @@ impl LapSummary {
             .map(|r| r.metrics.duration_s)
             .fold(f64::INFINITY, f64::min);
 
+        let ref_duration_s = selected_ids
+            .first()
+            .and_then(|ref_id| {
+                cached
+                    .rows
+                    .iter()
+                    .find(|r| r.annotation_id.as_deref() == Some(ref_id.as_str()))
+                    .map(|r| r.metrics.duration_s)
+            })
+            .filter(|d| d.is_finite() && *d > 0.5);
+        let baseline_duration_s = ref_duration_s.unwrap_or(best_duration_s);
+        let delta_hdr_label = if ref_duration_s.is_some() {
+            "Δ Ref"
+        } else {
+            "Δ Best"
+        };
+
         let show_stint_drilldown = self.filter_mode != LapFilterMode::LapsOnly;
+        let show_full = self.show_full_kpis;
         let stint_by_id: BTreeMap<&str, &StintSummary> =
             stints.iter().map(|s| (s.id.as_str(), s)).collect();
 
+        enum RowClickAction {
+            FocusSingle(String, i64, i64),
+            SetReference(String, i64, i64),
+            SetPrimaryOverlay(String, i64, i64),
+            ToggleOverlay(String, i64, i64),
+        }
         let mut next_sort = None;
-        let mut clicked_row: Option<(String, i64, i64, bool)> = None;
+        let mut row_action: Option<RowClickAction> = None;
 
         egui::ScrollArea::horizontal()
             .id_salt(("lap_summary_hscroll", self.instance_num))
@@ -590,24 +797,29 @@ impl LapSummary {
                     .striped(true)
                     .resizable(true)
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .column(Column::exact(28.0)) // Cmp
-                    .column(Column::initial(120.0).at_least(88.0)); // Lap / Run
+                    .column(Column::exact(22.0)) // R (Reference)
+                    .column(Column::exact(24.0)) // + (Overlay)
+                    .column(Column::initial(114.0).at_least(86.0)); // Lap / Run
                 if show_stint_drilldown {
-                    table = table.column(Column::initial(68.0).at_least(60.0)); // Laps drill-down
+                    table = table.column(Column::initial(64.0).at_least(56.0)); // Laps drill-down
                 }
                 table = table
-                    .column(Column::initial(54.0).at_least(46.0)) // Time
-                    .column(Column::initial(54.0).at_least(46.0)) // Delta
-                    .column(Column::initial(48.0).at_least(42.0)) // Dist
-                    .column(Column::initial(54.0).at_least(46.0)) // Net Wh
-                    .column(Column::initial(50.0).at_least(44.0)) // Pack %
-                    .column(Column::initial(80.0).at_least(68.0)) // Avg/Max m/s
-                    .column(Column::initial(54.0).at_least(46.0)) // Regen %
-                    .column(Column::initial(80.0).at_least(68.0)) // Avg/RMS kW
-                    .column(Column::initial(104.0).at_least(86.0)) // Ay/Ax/Brk g
-                    .column(Column::initial(94.0).at_least(80.0)) // Cst/Brk/Ovl%
-                    .column(Column::initial(98.0).at_least(82.0)) // Pack/IGBT/Mot
-                    .column(Column::initial(42.0).at_least(36.0)); // Flts
+                    .column(Column::initial(50.0).at_least(44.0)) // Time
+                    .column(Column::initial(54.0).at_least(46.0)) // Δ Ref / Δ Best
+                    .column(Column::initial(46.0).at_least(40.0)) // Dist
+                    .column(Column::initial(72.0).at_least(62.0)) // Avg/Max m/s
+                    .column(Column::initial(48.0).at_least(42.0)) // Net Wh
+                    .column(Column::initial(54.0).at_least(46.0)); // Max |Ay|
+                if show_full {
+                    table = table
+                        .column(Column::initial(48.0).at_least(42.0)) // Pack %
+                        .column(Column::initial(52.0).at_least(44.0)) // Regen %
+                        .column(Column::initial(76.0).at_least(64.0)) // Avg/RMS kW
+                        .column(Column::initial(96.0).at_least(80.0)) // Ay/Ax/Brk g
+                        .column(Column::initial(88.0).at_least(76.0)) // Cst/Brk/Ovl%
+                        .column(Column::initial(92.0).at_least(78.0)) // Pack/IGBT/Mot
+                        .column(Column::initial(38.0).at_least(34.0)); // Flts
+                }
 
                 table
                     .header(20.0, |mut header| {
@@ -632,8 +844,22 @@ impl LapSummary {
                                 });
                             };
                         header.col(|ui| {
-                            ui.label(egui::RichText::new("Cmp").strong().small())
-                                .on_hover_text("Check 2+ rows to overlay & compare on all plots");
+                            ui.label(
+                                egui::RichText::new("R")
+                                    .strong()
+                                    .small()
+                                    .color(crate::workspace::lap_compare_color(0)),
+                            )
+                            .on_hover_text("Reference lap (0.0s baseline) — click any dot to change Reference");
+                        });
+                        header.col(|ui| {
+                            ui.label(
+                                egui::RichText::new("+")
+                                    .strong()
+                                    .small()
+                                    .color(crate::workspace::lap_compare_color(1)),
+                            )
+                            .on_hover_text("Overlay lap — click + to add/remove comparison overlays");
                         });
                         sort_hdr(
                             &mut header,
@@ -652,41 +878,49 @@ impl LapSummary {
                         }
                         sort_hdr(&mut header, "Time", SortColumn::Duration);
                         header.col(|ui| {
-                            ui.label(egui::RichText::new("Δ Best").strong().small());
+                            ui.label(egui::RichText::new(delta_hdr_label).strong().small());
                         });
                         sort_hdr(&mut header, "Dist", SortColumn::Distance);
-                        sort_hdr(&mut header, "Wh", SortColumn::NetEnergy);
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Pack %").strong().small())
-                                .on_hover_text(format!(
-                                    "Percent of usable accumulator ({pack_usable_kwh:.1} kWh) consumed by this lap/run"
-                                ));
-                        });
                         header.col(|ui| {
                             ui.label(egui::RichText::new("Avg/Max m/s").strong().small());
                         });
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Regen %").strong().small());
-                        });
-                        sort_hdr(&mut header, "Avg/RMS kW", SortColumn::RmsPower);
-                        sort_hdr(&mut header, "Ay/Ax/Brk g", SortColumn::MaxLatG);
-                        sort_hdr(&mut header, "Cst/Brk/Ovl%", SortColumn::CoastingPct);
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Pack/IGBT/Mot").strong().small());
-                        });
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Flts").strong().small());
-                        });
+                        sort_hdr(&mut header, "Wh", SortColumn::NetEnergy);
+                        sort_hdr(&mut header, "Max |Ay|", SortColumn::MaxLatG);
+                        if show_full {
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Pack %").strong().small())
+                                    .on_hover_text(format!(
+                                        "Percent of usable accumulator ({pack_usable_kwh:.1} kWh) consumed"
+                                    ));
+                            });
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Regen %").strong().small());
+                            });
+                            sort_hdr(&mut header, "Avg/RMS kW", SortColumn::RmsPower);
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Ay/Ax/Brk g").strong().small());
+                            });
+                            sort_hdr(&mut header, "Cst/Brk/Ovl%", SortColumn::CoastingPct);
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Pack/IGBT/Mot").strong().small());
+                            });
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Flts").strong().small());
+                            });
+                        }
                     })
                     .body(|mut body| {
                         let mono = egui::FontId::monospace(10.5);
                         for &idx in &order {
                             let row = &cached.rows[idx];
                             let m = &row.metrics;
-                            let is_selected = row
-                                .annotation_id
-                                .as_ref()
-                                .is_some_and(|id| selected_ids.iter().any(|s| s == id));
+                            let compare_slot = row.annotation_id.as_ref().and_then(|id| {
+                                selected_ids.iter().position(|s| s == id)
+                            });
+                            let is_ref = compare_slot == Some(0);
+                            let is_overlay = compare_slot.is_some_and(|s| s >= 1);
+                            let is_selected = compare_slot.is_some();
+                            let slot_color = compare_slot.map(crate::workspace::lap_compare_color);
                             let is_lap = row.category.eq_ignore_ascii_case("lap");
                             let is_best = is_lap
                                 && row.annotation_id.is_some()
@@ -694,48 +928,154 @@ impl LapSummary {
                                 && (m.duration_s - best_duration_s).abs() < 1e-3;
 
                             body.row(20.0, |mut tr| {
+                                // Column 1: R (Reference radio dot)
                                 tr.col(|ui| {
                                     if let Some(id) = &row.annotation_id {
-                                        let mut checked = is_selected;
-                                        if ui
-                                            .checkbox(&mut checked, "")
-                                            .on_hover_text("Toggle in multi-lap comparison overlay")
-                                            .changed()
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(16.0, 16.0),
+                                            egui::Sense::click(),
+                                        );
+                                        let ref_col = crate::workspace::lap_compare_color(0);
+                                        let painter = ui.painter();
+                                        if is_ref {
+                                            painter.circle_filled(rect.center(), 5.0, ref_col);
+                                            painter.circle_stroke(
+                                                rect.center(),
+                                                5.0,
+                                                egui::Stroke::new(1.0_f32, Color32::WHITE),
+                                            );
+                                        } else {
+                                            let stroke_col = if resp.hovered() {
+                                                ref_col
+                                            } else {
+                                                ui.visuals().weak_text_color()
+                                            };
+                                            painter.circle_stroke(
+                                                rect.center(),
+                                                4.5,
+                                                egui::Stroke::new(1.2_f32, stroke_col),
+                                            );
+                                        }
+                                        if resp
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text("Set as Reference (REF) baseline lap")
+                                            .clicked()
                                         {
-                                            clicked_row = Some((
+                                            row_action = Some(RowClickAction::SetReference(
                                                 id.clone(),
                                                 row.start_utc_ms,
                                                 row.end_utc_ms,
-                                                true,
                                             ));
                                         }
-                                    } else {
-                                        ui.label(egui::RichText::new("--").weak().small());
                                     }
                                 });
+                                // Column 2: + (Overlay toggle button / color dot)
+                                tr.col(|ui| {
+                                    if let Some(id) = &row.annotation_id {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(18.0, 16.0),
+                                            egui::Sense::click(),
+                                        );
+                                        let painter = ui.painter();
+                                        if is_overlay {
+                                            let col = slot_color.unwrap_or_else(|| {
+                                                crate::workspace::lap_compare_color(1)
+                                            });
+                                            painter.circle_filled(rect.center(), 5.0, col);
+                                            painter.circle_stroke(
+                                                rect.center(),
+                                                5.0,
+                                                egui::Stroke::new(1.0_f32, Color32::WHITE),
+                                            );
+                                        } else if is_ref {
+                                            painter.text(
+                                                rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                "R",
+                                                egui::FontId::monospace(9.5),
+                                                crate::workspace::lap_compare_color(0),
+                                            );
+                                        } else {
+                                            let txt_col = if resp.hovered() {
+                                                crate::workspace::lap_compare_color(1)
+                                            } else {
+                                                ui.visuals().weak_text_color()
+                                            };
+                                            if resp.hovered() {
+                                                painter.rect_filled(
+                                                    rect.shrink(1.0),
+                                                    3.0,
+                                                    crate::workspace::lap_compare_color(1)
+                                                        .gamma_multiply(0.18),
+                                                );
+                                            }
+                                            painter.text(
+                                                rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                "+",
+                                                egui::FontId::monospace(12.0),
+                                                txt_col,
+                                            );
+                                        }
+                                        if resp
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(if is_selected {
+                                                "Remove from comparison overlay"
+                                            } else {
+                                                "Add as comparison overlay (+)"
+                                            })
+                                            .clicked()
+                                        {
+                                            row_action = Some(RowClickAction::ToggleOverlay(
+                                                id.clone(),
+                                                row.start_utc_ms,
+                                                row.end_utc_ms,
+                                            ));
+                                        }
+                                    }
+                                });
+                                // Column 3: Lap / Run Name
                                 tr.col(|ui| {
                                     let label = egui::RichText::new(&row.name)
                                         .font(mono.clone())
-                                        .color(if is_selected {
-                                            Color32::from_rgb(80, 190, 255)
+                                        .color(if let Some(col) = slot_color {
+                                            col
                                         } else if is_best {
                                             Color32::from_rgb(52, 211, 153)
                                         } else {
                                             ui.visuals().text_color()
                                         });
+                                    let tip = if selected_ids.is_empty() {
+                                        "Click to inspect lap · Click R or + to start comparing"
+                                    } else {
+                                        "Click to compare against pinned REF lap · Shift+Click to add as additional overlay"
+                                    };
                                     let resp = ui
                                         .selectable_label(is_selected, label)
-                                        .on_hover_text("Click to focus · Shift-click or check Cmp to compare");
+                                        .on_hover_text(tip);
                                     if resp.clicked()
                                         && let Some(id) = &row.annotation_id
                                     {
                                         let shift = ui.input(|i| i.modifiers.shift);
-                                        clicked_row = Some((
-                                            id.clone(),
-                                            row.start_utc_ms,
-                                            row.end_utc_ms,
-                                            shift,
-                                        ));
+                                        row_action = Some(if shift {
+                                            RowClickAction::ToggleOverlay(
+                                                id.clone(),
+                                                row.start_utc_ms,
+                                                row.end_utc_ms,
+                                            )
+                                        } else if !selected_ids.is_empty() {
+                                            RowClickAction::SetPrimaryOverlay(
+                                                id.clone(),
+                                                row.start_utc_ms,
+                                                row.end_utc_ms,
+                                            )
+                                        } else {
+                                            RowClickAction::FocusSingle(
+                                                id.clone(),
+                                                row.start_utc_ms,
+                                                row.end_utc_ms,
+                                            )
+                                        });
                                     }
                                 });
                                 if show_stint_drilldown {
@@ -770,24 +1110,32 @@ impl LapSummary {
                                     );
                                 });
                                 tr.col(|ui| {
-                                    let delta_str = if is_best {
-                                        "BEST".to_owned()
-                                    } else if is_lap
-                                        && best_duration_s.is_finite()
+                                    let (delta_str, delta_col) = if is_ref {
+                                        (
+                                            "REF".to_owned(),
+                                            crate::workspace::lap_compare_color(0),
+                                        )
+                                    } else if ref_duration_s.is_none() && is_best {
+                                        ("BEST".to_owned(), Color32::from_rgb(52, 211, 153))
+                                    } else if baseline_duration_s.is_finite()
                                         && row.annotation_id.is_some()
                                     {
-                                        format!("{:+.2}s", m.duration_s - best_duration_s)
+                                        let diff = m.duration_s - baseline_duration_s;
+                                        let col = if diff < -0.01 {
+                                            Color32::from_rgb(34, 197, 94)
+                                        } else if diff > 0.01 {
+                                            ui.visuals().weak_text_color()
+                                        } else {
+                                            ui.visuals().text_color()
+                                        };
+                                        (format!("{diff:+.2}s"), col)
                                     } else {
-                                        "--".to_owned()
+                                        ("--".to_owned(), ui.visuals().weak_text_color())
                                     };
                                     ui.label(
                                         egui::RichText::new(delta_str)
                                             .font(mono.clone())
-                                            .color(if is_best {
-                                                Color32::from_rgb(52, 211, 153)
-                                            } else {
-                                                ui.visuals().weak_text_color()
-                                            }),
+                                            .color(delta_col),
                                     );
                                 });
                                 tr.col(|ui| {
@@ -795,27 +1143,6 @@ impl LapSummary {
                                         egui::RichText::new(format!("{:.0}m", m.distance_m))
                                             .font(mono.clone()),
                                     );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!("{:.1}", m.net_energy_wh))
-                                            .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    let usable_wh = (pack_usable_kwh * 1000.0).max(1.0);
-                                    let pct = 100.0 * m.net_energy_wh / usable_wh;
-                                    let txt = if m.net_energy_wh > 0.0 {
-                                        format!("{pct:.1}%")
-                                    } else {
-                                        "--".to_owned()
-                                    };
-                                    let lbl = ui.label(egui::RichText::new(txt).font(mono.clone()));
-                                    if let Some(repeats) = m.est_endurance_laps {
-                                        lbl.on_hover_text(format!(
-                                            "{pct:.2}% of {pack_usable_kwh:.1} kWh usable pack (~{repeats:.1}x repeats on full pack)"
-                                        ));
-                                    }
                                 });
                                 tr.col(|ui| {
                                     ui.label(
@@ -828,64 +1155,97 @@ impl LapSummary {
                                 });
                                 tr.col(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!("{:.1}%", m.regen_recovery_pct))
+                                        egui::RichText::new(format!("{:.1}", m.net_energy_wh))
                                             .font(mono.clone()),
                                     );
                                 });
                                 tr.col(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.1}/{:.1}",
-                                            m.avg_power_kw, m.rms_power_kw
-                                        ))
-                                        .font(mono.clone()),
+                                        egui::RichText::new(format!("{:.2}g", m.max_lat_g))
+                                            .font(mono.clone()),
                                     );
                                 });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.2}/{:.2}/{:.2}",
-                                            m.max_lat_g, m.max_accel_g, m.max_brake_g
-                                        ))
-                                        .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.0}/{:.0}/{:.0}",
-                                            m.coasting_pct, m.braking_pct, m.overlap_pct
-                                        ))
-                                        .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    let fmt_t = |t: Option<f64>| {
-                                        t.map(|v| format!("{v:.0}"))
-                                            .unwrap_or_else(|| "-".to_owned())
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "{}/{}/{}",
-                                            fmt_t(m.peak_pack_temp_c),
-                                            fmt_t(m.peak_igbt_temp_c),
-                                            fmt_t(m.peak_motor_temp_c)
-                                        ))
-                                        .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    let col = if m.fault_count > 0 {
-                                        Color32::from_rgb(239, 68, 68)
-                                    } else {
-                                        ui.visuals().weak_text_color()
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(m.fault_count.to_string())
-                                            .font(mono.clone())
-                                            .color(col),
-                                    );
-                                });
+                                if show_full {
+                                    tr.col(|ui| {
+                                        let usable_wh = (pack_usable_kwh * 1000.0).max(1.0);
+                                        let pct = 100.0 * m.net_energy_wh / usable_wh;
+                                        let txt = if m.net_energy_wh > 0.0 {
+                                            format!("{pct:.1}%")
+                                        } else {
+                                            "--".to_owned()
+                                        };
+                                        let lbl =
+                                            ui.label(egui::RichText::new(txt).font(mono.clone()));
+                                        if let Some(repeats) = m.est_endurance_laps {
+                                            lbl.on_hover_text(format!(
+                                                "{pct:.2}% of {pack_usable_kwh:.1} kWh usable pack (~{repeats:.1}x repeats on full pack)"
+                                            ));
+                                        }
+                                    });
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.1}%",
+                                                m.regen_recovery_pct
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.1}/{:.1}",
+                                                m.avg_power_kw, m.rms_power_kw
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.2}/{:.2}/{:.2}",
+                                                m.max_lat_g, m.max_accel_g, m.max_brake_g
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.0}/{:.0}/{:.0}",
+                                                m.coasting_pct, m.braking_pct, m.overlap_pct
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        let fmt_t = |t: Option<f64>| {
+                                            t.map(|v| format!("{v:.0}"))
+                                                .unwrap_or_else(|| "-".to_owned())
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{}/{}/{}",
+                                                fmt_t(m.peak_pack_temp_c),
+                                                fmt_t(m.peak_igbt_temp_c),
+                                                fmt_t(m.peak_motor_temp_c)
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        let col = if m.fault_count > 0 {
+                                            Color32::from_rgb(239, 68, 68)
+                                        } else {
+                                            ui.visuals().weak_text_color()
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(m.fault_count.to_string())
+                                                .font(mono.clone())
+                                                .color(col),
+                                        );
+                                    });
+                                }
                             });
                         }
 
@@ -917,7 +1277,8 @@ impl LapSummary {
                             let cst_s = ms_of(|r| r.metrics.coasting_pct);
                             let accent = Color32::from_rgb(245, 158, 11);
                             body.row(22.0, |mut tr| {
-                                tr.col(|_| {});
+                                tr.col(|_| {}); // R
+                                tr.col(|_| {}); // +
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format!(
@@ -947,25 +1308,10 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format_mean_std(wh_s, 1))
-                                            .font(mono.clone())
-                                            .color(accent),
-                                    );
-                                });
-                                tr.col(|_| {}); // Pack %
                                 tr.col(|_| {}); // Avg/Max m/s
                                 tr.col(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format_mean_std(reg_s, 1))
-                                            .font(mono.clone())
-                                            .color(accent),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format_mean_std(pwr_s, 1))
+                                        egui::RichText::new(format_mean_std(wh_s, 1))
                                             .font(mono.clone())
                                             .color(accent),
                                     );
@@ -977,15 +1323,33 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
-                                tr.col(|ui| {
-                                    ui.label(
-                                        egui::RichText::new(format_mean_std(cst_s, 0))
-                                            .font(mono.clone())
-                                            .color(accent),
-                                    );
-                                });
-                                tr.col(|_| {});
-                                tr.col(|_| {});
+                                if show_full {
+                                    tr.col(|_| {}); // Pack %
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format_mean_std(reg_s, 1))
+                                                .font(mono.clone())
+                                                .color(accent),
+                                        );
+                                    });
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format_mean_std(pwr_s, 1))
+                                                .font(mono.clone())
+                                                .color(accent),
+                                        );
+                                    });
+                                    tr.col(|_| {}); // Ay/Ax/Brk
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format_mean_std(cst_s, 0))
+                                                .font(mono.clone())
+                                                .color(accent),
+                                        );
+                                    });
+                                    tr.col(|_| {});
+                                    tr.col(|_| {});
+                                }
                             });
                         }
                     });
@@ -1017,14 +1381,39 @@ impl LapSummary {
                     auto_compare_best_two: true,
                 });
             }
-        } else if let Some((annotation_id, start_utc_ms, end_utc_ms, toggle_compare)) = clicked_row
-        {
-            action_queue.push(action::AppAction::FocusAnnotation {
-                annotation_id,
-                start_utc_ms,
-                end_utc_ms: Some(end_utc_ms),
-                toggle_compare,
-            });
+        } else if let Some(act) = row_action {
+            match act {
+                RowClickAction::FocusSingle(annotation_id, start_utc_ms, end_utc_ms) => {
+                    action_queue.push(action::AppAction::FocusAnnotation {
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms: Some(end_utc_ms),
+                        toggle_compare: false,
+                    });
+                }
+                RowClickAction::SetReference(annotation_id, start_utc_ms, end_utc_ms) => {
+                    action_queue.push(action::AppAction::SetReferenceAnnotation {
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms: Some(end_utc_ms),
+                    });
+                }
+                RowClickAction::SetPrimaryOverlay(annotation_id, start_utc_ms, end_utc_ms) => {
+                    action_queue.push(action::AppAction::SetPrimaryOverlayAnnotation {
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms: Some(end_utc_ms),
+                    });
+                }
+                RowClickAction::ToggleOverlay(annotation_id, start_utc_ms, end_utc_ms) => {
+                    action_queue.push(action::AppAction::FocusAnnotation {
+                        annotation_id,
+                        start_utc_ms,
+                        end_utc_ms: Some(end_utc_ms),
+                        toggle_compare: true,
+                    });
+                }
+            }
         }
 
         egui_tiles::UiResponse::None
