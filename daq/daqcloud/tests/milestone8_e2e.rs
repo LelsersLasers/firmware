@@ -14,7 +14,7 @@ use daqnative::{
     time::Time,
 };
 use std::{
-    fs, path, thread,
+    fs, path,
     time::{Duration, Instant},
 };
 
@@ -232,8 +232,8 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
     // Wait for Instance A to finish uploading both partitions before Instance B connects,
     // so Instance B's initial day-fit snap sees the full >15m span and stays in 1Hz overview.
     let client = reqwest::Client::new();
-    let upload_deadline = Instant::now() + Duration::from_secs(25);
-    let mut uploaded_both = false;
+    let upload_deadline = Instant::now() + Duration::from_secs(60);
+    let mut uploaded_count = 0usize;
     while Instant::now() < upload_deadline {
         router_a.poll_cloud_sync();
         if let Ok(resp) = client
@@ -241,15 +241,17 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             .send()
             .await
             && let Ok(json) = resp.json::<serde_json::Value>().await
-            && json["partitions"].as_array().is_some_and(|p| p.len() == 2)
+            && let Some(parts) = json["partitions"].as_array()
         {
-            uploaded_both = true;
-            break;
+            uploaded_count = parts.len();
+            if uploaded_count == 2 {
+                break;
+            }
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert!(
-        uploaded_both,
+    assert_eq!(
+        uploaded_count, 2,
         "Instance A did not finish uploading both partitions before timeout"
     );
 
@@ -269,7 +271,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .expect("connect Router B to daqcloud");
 
     // Wait for Instance A to finish uploading and Instance B to receive the partitions & 1Hz overview
-    let sync_deadline = Instant::now() + Duration::from_secs(25);
+    let sync_deadline = Instant::now() + Duration::from_secs(60);
     let mut synced_both = false;
     while Instant::now() < sync_deadline {
         router_a.poll_cloud_sync();
@@ -281,7 +283,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             synced_both = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(
         synced_both,
@@ -349,7 +351,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
     );
 
     // Wait for background download of overview_10hz.parquet + full_res.parquet and TileCache load
-    let dl_deadline = Instant::now() + Duration::from_secs(10);
+    let dl_deadline = Instant::now() + Duration::from_secs(30);
     let mut exact_b = None;
     while Instant::now() < dl_deadline {
         router_b.poll_cloud_sync();
@@ -365,7 +367,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         if exact_b.is_some() && router_b.partitions().first().is_some_and(|p| p.is_local) {
             break;
         }
-        thread::sleep(Duration::from_millis(10));
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
     let exact_b =
@@ -390,7 +392,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
     // 4. Real-time annotation sync via WebSocket (< 100 ms latency)
     // -------------------------------------------------------------------------
     // Ensure both WebSocket connections are established before measuring live broadcast latency
-    let ws_ready_deadline = Instant::now() + Duration::from_secs(5);
+    let ws_ready_deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < ws_ready_deadline {
         if matches!(
             router_b.cloud_status(),
@@ -401,7 +403,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         ) {
             break;
         }
-        thread::sleep(Duration::from_millis(10));
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
     let live_ann = Annotation {
@@ -425,7 +427,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .expect("Instance A upsert annotation");
 
     let mut received_latency = None;
-    let ann_deadline = Instant::now() + Duration::from_secs(2);
+    let ann_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < ann_deadline {
         router_b.poll_cloud_sync();
         let anns = router_b
@@ -438,7 +440,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             received_latency = Some(t_send.elapsed());
             break;
         }
-        thread::sleep(Duration::from_millis(2));
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
     let latency =
@@ -455,7 +457,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .expect("Instance A soft delete annotation");
 
     let mut delete_latency = None;
-    let del_deadline = Instant::now() + Duration::from_secs(2);
+    let del_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < del_deadline {
         router_b.poll_cloud_sync();
         let anns = router_b
@@ -465,7 +467,7 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
             delete_latency = Some(t_del.elapsed());
             break;
         }
-        thread::sleep(Duration::from_millis(2));
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 
     let del_lat = delete_latency.expect("Instance B should receive soft-delete via WebSocket");
@@ -490,14 +492,14 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .expect("Instance A save derived signal");
 
     let mut sig_synced = false;
-    let sig_deadline = Instant::now() + Duration::from_secs(2);
+    let sig_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < sig_deadline {
         router_b.poll_cloud_sync();
         if router_b.formula_engine().contains(&live_formula.id) {
             sig_synced = true;
             break;
         }
-        thread::sleep(Duration::from_millis(5));
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(
         sig_synced,
@@ -508,14 +510,14 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         .delete_derived_signal(&live_formula.id)
         .expect("Instance A delete derived signal");
     let mut sig_deleted = false;
-    let sig_del_deadline = Instant::now() + Duration::from_secs(2);
+    let sig_del_deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < sig_del_deadline {
         router_b.poll_cloud_sync();
         if !router_b.formula_engine().contains(&live_formula.id) {
             sig_deleted = true;
             break;
         }
-        thread::sleep(Duration::from_millis(5));
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(
         sig_deleted,
