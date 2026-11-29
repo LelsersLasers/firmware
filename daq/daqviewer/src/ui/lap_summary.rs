@@ -57,8 +57,8 @@ struct LapSummaryCacheKey {
     filter_mode: LapFilterMode,
     scoped_stint_id: Option<String>,
     pack_usable_wh_key: i64,
-    viewport_start_ms: i64,
-    viewport_end_ms: i64,
+    /// Only populated when falling back to a synthetic "Current Viewport" row.
+    viewport_fallback_range: Option<(i64, i64)>,
     active_track_day_id: Option<String>,
 }
 
@@ -276,13 +276,17 @@ impl LapSummary {
             }
         }
 
+        let uses_viewport_fallback = match self.filter_mode {
+            LapFilterMode::LapsOnly => false,
+            LapFilterMode::StintsOnly => stints.is_empty(),
+            LapFilterMode::AllRuns => day_laps.is_empty() && stints.is_empty(),
+        };
         let cache_key = LapSummaryCacheKey {
             data_revision: view.data_revision(),
             filter_mode: self.filter_mode,
             scoped_stint_id: scoped_stint_id.clone(),
             pack_usable_wh_key: (pack_usable_kwh * 1000.0).round() as i64,
-            viewport_start_ms: vp_start,
-            viewport_end_ms: vp_end,
+            viewport_fallback_range: uses_viewport_fallback.then_some((vp_start, vp_end)),
             active_track_day_id: active_day.clone(),
         };
 
@@ -308,273 +312,332 @@ impl LapSummary {
             )
         });
 
-        // 1. MoTeC-style Active Data Sources Bar (color-coded REF / CMP chips + 1-click Add/Swap/Step)
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let active_anns: Vec<&daqcore::storage::Annotation> = selected_ids
-                .iter()
-                .filter_map(|id| all_anns.iter().find(|a| &a.id == id))
-                .collect();
+        // 1. Fixed single-row Active Data Sources Bar: left-anchored invariant controls + scrollable pills
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 22.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
 
-            if active_anns.is_empty() {
-                ui.label(
-                    egui::RichText::new("Data Sources: click R (Reference) or + (Overlay) below")
-                        .small()
-                        .weak(),
-                );
-            } else {
-                let ref_dur_s = active_anns.first().and_then(|a| {
-                    a.end_utc_ms
-                        .map(|e| (e - a.start_utc_ms).max(0) as f64 / 1000.0)
-                });
-                for (slot, ann) in active_anns.iter().enumerate() {
-                    let col = crate::workspace::lap_compare_color(slot);
-                    let role = if slot == 0 { "REF" } else { "CMP" };
-                    let dur_s = ann
-                        .end_utc_ms
-                        .map(|e| (e - ann.start_utc_ms).max(0) as f64 / 1000.0);
-                    let delta_suffix = if slot > 0
-                        && let (Some(d), Some(rd)) = (dur_s, ref_dur_s)
-                    {
-                        format!(" ({:+.2}s)", d - rd)
-                    } else {
-                        String::new()
-                    };
-                    let pill_frame = egui::Frame::NONE
-                        .fill(col.gamma_multiply(0.16))
-                        .stroke(egui::Stroke::new(1.0_f32, col.gamma_multiply(0.75)))
-                        .corner_radius(4.0)
-                        .inner_margin(egui::Margin::symmetric(5, 2));
-                    pill_frame.show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let (dot_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(8.0, 12.0), egui::Sense::hover());
-                            ui.painter().circle_filled(dot_rect.center(), 3.6, col);
-                            ui.label(
-                                egui::RichText::new(role)
-                                    .monospace()
-                                    .strong()
-                                    .size(9.5)
-                                    .color(col),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("{}{delta_suffix}", ann.name))
-                                    .monospace()
-                                    .size(10.0),
-                            );
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("×").size(10.0))
-                                        .frame(false),
-                                )
-                                .on_hover_text("Remove from active comparison")
-                                .clicked()
-                            {
-                                action_queue.push(action::AppAction::FocusAnnotation {
-                                    annotation_id: ann.id.clone(),
-                                    start_utc_ms: ann.start_utc_ms,
-                                    end_utc_ms: ann.end_utc_ms,
-                                    toggle_compare: true,
-                                });
-                            }
-                        });
-                    });
-                }
-            }
-
-            // `+ Add Lap` cross-stint searchable picker popover
-            egui::containers::menu::MenuButton::new(
-                egui::RichText::new("+ Add Lap").strong().size(10.5),
-            )
-            .config(
-                egui::containers::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-            )
-            .ui(ui, |ui| {
-                ui.set_min_width(240.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.add_lap_search)
-                        .hint_text("Filter laps across all stints...")
-                        .desired_width(230.0),
-                );
-                ui.separator();
-                let q = self.add_lap_search.trim().to_ascii_lowercase();
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        if day_laps.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No detected laps yet — click Detect Laps.")
-                                    .small()
-                                    .weak(),
-                            );
-                        } else {
-                            let mut sorted_laps = day_laps.clone();
-                            sorted_laps.sort_by_key(|a| a.start_utc_ms);
-                            for lap in sorted_laps {
-                                if !q.is_empty() && !lap.name.to_ascii_lowercase().contains(&q) {
-                                    continue;
+                // Fixed left-anchored controls (always rendered, disabled when inapplicable so they never shift)
+                egui::containers::menu::MenuButton::new(egui::RichText::new("+").strong().size(11.0))
+                    .config(
+                        egui::containers::menu::MenuConfig::new()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        ui.set_min_width(240.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.add_lap_search)
+                                .hint_text("Filter laps across all stints...")
+                                .desired_width(230.0),
+                        );
+                        ui.separator();
+                        let q = self.add_lap_search.trim().to_ascii_lowercase();
+                        egui::ScrollArea::vertical()
+                            .max_height(260.0)
+                            .show(ui, |ui| {
+                                if day_laps.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("No detected laps yet — open … to detect.")
+                                            .small()
+                                            .weak(),
+                                    );
+                                } else {
+                                    let mut sorted_laps = day_laps.clone();
+                                    sorted_laps.sort_by_key(|a| a.start_utc_ms);
+                                    for lap in sorted_laps {
+                                        if !q.is_empty()
+                                            && !lap.name.to_ascii_lowercase().contains(&q)
+                                        {
+                                            continue;
+                                        }
+                                        let is_sel = selected_ids.iter().any(|id| id == &lap.id);
+                                        let dur_s = lap
+                                            .end_utc_ms
+                                            .map(|e| (e - lap.start_utc_ms) as f64 / 1000.0)
+                                            .unwrap_or(0.0);
+                                        let lbl = format!(
+                                            "{} {} ({:.2}s)",
+                                            if is_sel { "-" } else { "+" },
+                                            crate::workspace::compact_lap_name(&lap.name),
+                                            dur_s
+                                        );
+                                        if ui.selectable_label(is_sel, lbl).clicked() {
+                                            action_queue.push(action::AppAction::FocusAnnotation {
+                                                annotation_id: lap.id.clone(),
+                                                start_utc_ms: lap.start_utc_ms,
+                                                end_utc_ms: lap.end_utc_ms,
+                                                toggle_compare: true,
+                                            });
+                                        }
+                                    }
                                 }
-                                let is_sel = selected_ids.iter().any(|id| id == &lap.id);
-                                let dur_s = lap
-                                    .end_utc_ms
-                                    .map(|e| (e - lap.start_utc_ms) as f64 / 1000.0)
-                                    .unwrap_or(0.0);
-                                let lbl = format!(
-                                    "{} {} ({:.2}s)",
-                                    if is_sel { "-" } else { "+" },
-                                    lap.name,
-                                    dur_s
-                                );
-                                if ui.selectable_label(is_sel, lbl).clicked() {
-                                    action_queue.push(action::AppAction::FocusAnnotation {
-                                        annotation_id: lap.id.clone(),
-                                        start_utc_ms: lap.start_utc_ms,
-                                        end_utc_ms: lap.end_utc_ms,
-                                        toggle_compare: true,
-                                    });
-                                }
-                            }
-                        }
-                    });
-            });
+                            });
+                    })
+                    .0
+                    .on_hover_text("Add or remove any lap from any stint");
 
-            if selected_ids.len() >= 2
-                && ui
-                    .small_button("Swap")
+                if ui
+                    .add_enabled(selected_ids.len() >= 2, egui::Button::new("Swap").small())
                     .on_hover_text("Swap Reference (REF) and primary Overlay (CMP) laps")
                     .clicked()
-            {
-                action_queue.push(action::AppAction::SwapComparisonReference);
-            }
-            if !selected_ids.is_empty() {
+                {
+                    action_queue.push(action::AppAction::SwapComparisonReference);
+                }
                 if ui
-                    .small_button("<")
+                    .add_enabled(!selected_ids.is_empty(), egui::Button::new("<").small())
                     .on_hover_text("Previous comparison lap (P)")
                     .clicked()
                 {
                     action_queue.push(action::AppAction::StepComparisonOverlay { direction: -1 });
                 }
                 if ui
-                    .small_button(">")
+                    .add_enabled(!selected_ids.is_empty(), egui::Button::new(">").small())
                     .on_hover_text("Next comparison lap (N)")
                     .clicked()
                 {
                     action_queue.push(action::AppAction::StepComparisonOverlay { direction: 1 });
                 }
-            }
-            if let Some((d0, d1)) = view.comparison_distance_window_m()
-                && ui
-                    .small_button(format!("Zoom: {d0:.0}-{d1:.0}m ×"))
-                    .on_hover_text("Reset corner distance zoom to full lap")
+                if ui
+                    .add_enabled(!selected_ids.is_empty(), egui::Button::new("Clear").small())
+                    .on_hover_text("Clear active lap comparison")
                     .clicked()
-            {
-                action_queue.push(action::AppAction::SetComparisonDistanceWindow(None));
-            }
-        });
+                {
+                    action_queue.push(action::AppAction::ClearComparisonSelection);
+                }
 
-        // 2. Compact control bar
+                ui.separator();
+
+                // Variable-width REF / CMP chips in a single non-wrapping horizontal strip
+                let active_anns: Vec<&daqcore::storage::Annotation> = selected_ids
+                    .iter()
+                    .filter_map(|id| all_anns.iter().find(|a| &a.id == id))
+                    .collect();
+
+                egui::ScrollArea::horizontal()
+                    .id_salt(("lap_summary_chips_hscroll", self.instance_num))
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if active_anns.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Click R or + below to compare")
+                                        .small()
+                                        .weak(),
+                                );
+                            } else {
+                                let ref_dur_s = active_anns.first().and_then(|a| {
+                                    a.end_utc_ms
+                                        .map(|e| (e - a.start_utc_ms).max(0) as f64 / 1000.0)
+                                });
+                                for (slot, ann) in active_anns.iter().enumerate() {
+                                    let col = crate::workspace::lap_compare_color(slot);
+                                    let role = if slot == 0 { "REF" } else { "CMP" };
+                                    let short_name = crate::workspace::compact_lap_name(&ann.name);
+                                    let dur_s = ann
+                                        .end_utc_ms
+                                        .map(|e| (e - ann.start_utc_ms).max(0) as f64 / 1000.0);
+                                    let delta_suffix = if slot > 0
+                                        && let (Some(d), Some(rd)) = (dur_s, ref_dur_s)
+                                    {
+                                        format!(" {:+.2}s", d - rd)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let pill_frame = egui::Frame::NONE
+                                        .fill(col.gamma_multiply(0.16))
+                                        .stroke(egui::Stroke::new(
+                                            1.0_f32,
+                                            col.gamma_multiply(0.75),
+                                        ))
+                                        .corner_radius(4.0)
+                                        .inner_margin(egui::Margin::symmetric(5, 1));
+                                    pill_frame.show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 3.0;
+                                            let (dot_rect, _) = ui.allocate_exact_size(
+                                                egui::vec2(7.0, 11.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(dot_rect.center(), 3.2, col);
+                                            ui.label(
+                                                egui::RichText::new(role)
+                                                    .monospace()
+                                                    .strong()
+                                                    .size(9.5)
+                                                    .color(col),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{short_name}{delta_suffix}"
+                                                ))
+                                                .monospace()
+                                                .size(10.0),
+                                            )
+                                            .on_hover_text(&ann.name);
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new("×").size(10.0),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .on_hover_text("Remove from active comparison")
+                                                .clicked()
+                                            {
+                                                action_queue.push(
+                                                    action::AppAction::FocusAnnotation {
+                                                        annotation_id: ann.id.clone(),
+                                                        start_utc_ms: ann.start_utc_ms,
+                                                        end_utc_ms: ann.end_utc_ms,
+                                                        toggle_compare: true,
+                                                    },
+                                                );
+                                            }
+                                        });
+                                    });
+                                }
+                            }
+
+                            if let Some((d0, d1)) = view.comparison_distance_window_m()
+                                && ui
+                                    .small_button(format!("{d0:.0}-{d1:.0}m ×"))
+                                    .on_hover_text("Reset corner distance zoom to full lap")
+                                    .clicked()
+                            {
+                                action_queue.push(
+                                    action::AppAction::SetComparisonDistanceWindow(None),
+                                );
+                            }
+                        });
+                    });
+            },
+        );
+
+        // 2. Fixed single-row Filter & Stint Bar (zero wrapping, stable button positions)
         let mut copy_csv = false;
         let mut compare_top_two = false;
         let mut jump_to_stint: Option<StintSummary> = None;
         let mut open_stint_laps: Option<StintSummary> = None;
 
-        ui.horizontal_wrapped(|ui| {
-            for mode in [
-                LapFilterMode::LapsOnly,
-                LapFilterMode::StintsOnly,
-                LapFilterMode::AllRuns,
-            ] {
-                if ui
-                    .selectable_label(self.filter_mode == mode, mode.label())
-                    .clicked()
-                {
-                    self.filter_mode = mode;
-                    self.cached = None;
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 22.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for mode in [
+                    LapFilterMode::LapsOnly,
+                    LapFilterMode::StintsOnly,
+                    LapFilterMode::AllRuns,
+                ] {
+                    if ui
+                        .selectable_label(self.filter_mode == mode, mode.label())
+                        .clicked()
+                    {
+                        self.filter_mode = mode;
+                        self.cached = None;
+                    }
                 }
-            }
 
-            // Stint dropdown when in Laps mode so users can effortlessly jump between stints
-            if self.filter_mode == LapFilterMode::LapsOnly && !stints.is_empty() {
                 ui.separator();
-                let combo_label = match &active_stint {
-                    Some(s) => format_stint_combo_label(s),
-                    None => format!("All Laps Today ({})", day_laps.len()),
+                let combo_label = if self.filter_mode != LapFilterMode::LapsOnly {
+                    "All Stints".to_owned()
+                } else if stints.is_empty() {
+                    "No Stints".to_owned()
+                } else {
+                    match &active_stint {
+                        Some(s) => format_stint_combo_label(s),
+                        None => format!("All Laps ({})", day_laps.len()),
+                    }
                 };
-                egui::ComboBox::from_id_salt(("lap_summary_stint_picker", self.instance_num))
-                    .selected_text(combo_label)
-                    .width(195.0)
-                    .show_ui(ui, |ui| {
-                        let is_all = active_stint.is_none();
-                        if ui
-                            .selectable_label(is_all, format!("All Laps Today ({})", day_laps.len()))
-                            .clicked()
-                        {
-                            self.selected_stint_id = Some(String::new());
-                            self.cached = None;
-                        }
-                        ui.separator();
-                        for s in &stints {
-                            let is_cur = active_stint.as_ref().is_some_and(|a| a.id == s.id);
-                            if ui
-                                .selectable_label(is_cur, format_stint_combo_label(s))
-                                .clicked()
-                            {
-                                self.selected_stint_id = Some(s.id.clone());
-                                self.cached = None;
-                                jump_to_stint = Some(s.clone());
-                            }
-                        }
-                    });
-            }
+                ui.add_enabled_ui(
+                    self.filter_mode == LapFilterMode::LapsOnly && !stints.is_empty(),
+                    |ui| {
+                        egui::ComboBox::from_id_salt(("lap_summary_stint_picker", self.instance_num))
+                            .selected_text(combo_label)
+                            .width(165.0)
+                            .show_ui(ui, |ui| {
+                                let is_all = active_stint.is_none();
+                                if ui
+                                    .selectable_label(
+                                        is_all,
+                                        format!("All Laps Today ({})", day_laps.len()),
+                                    )
+                                    .clicked()
+                                {
+                                    self.selected_stint_id = Some(String::new());
+                                    self.cached = None;
+                                }
+                                ui.separator();
+                                for s in &stints {
+                                    let is_cur =
+                                        active_stint.as_ref().is_some_and(|a| a.id == s.id);
+                                    if ui
+                                        .selectable_label(is_cur, format_stint_combo_label(s))
+                                        .clicked()
+                                    {
+                                        self.selected_stint_id = Some(s.id.clone());
+                                        self.cached = None;
+                                        jump_to_stint = Some(s.clone());
+                                    }
+                                }
+                            });
+                    },
+                );
 
-            ui.separator();
-            let detect_label = if active_stint.as_ref().is_some_and(|s| s.lap_count > 0) {
-                "Re-detect"
-            } else {
-                "Detect Laps"
-            };
-            if ui
-                .small_button(detect_label)
-                .on_hover_text(
-                    "Auto-detect individual GPS laps inside the selected stint (or current viewport) and compare the 2 fastest laps",
-                )
-                .clicked()
-            {
-                if let Some(s) = &active_stint {
-                    self.auto_detect_attempted.remove(&s.id);
-                }
-                self.filter_mode = LapFilterMode::LapsOnly;
-                self.cached = None;
-                action_queue.push(action::AppAction::DetectLaps {
-                    gate: None,
-                    range_ms: scoped_range,
-                    auto_compare_best_two: true,
-                });
-            }
-            if ann_row_count >= 2
-                && ui
-                    .small_button("Best 2")
+                if ui
+                    .add_enabled(ann_row_count >= 2, egui::Button::new("Best 2").small())
                     .on_hover_text("Overlay the 2 fastest laps (or longest stints) across all plots")
                     .clicked()
-            {
-                compare_top_two = true;
-            }
-            if !selected_ids.is_empty() && ui.small_button("Clear").clicked() {
-                action_queue.push(action::AppAction::ClearComparisonSelection);
-            }
-            if ui
-                .selectable_label(self.show_full_kpis, "Full KPIs")
-                .on_hover_text("Toggle extended powertrain, thermal & driver KPI columns")
-                .clicked()
-            {
-                self.show_full_kpis = !self.show_full_kpis;
-            }
-            if has_any_rows && ui.small_button("CSV").on_hover_text("Copy table as CSV").clicked() {
-                copy_csv = true;
-            }
-        });
+                {
+                    compare_top_two = true;
+                }
+
+                egui::containers::menu::MenuButton::new("…")
+                    .config(
+                        egui::containers::menu::MenuConfig::new()
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        ui.set_min_width(165.0);
+                        let detect_label = if active_stint.as_ref().is_some_and(|s| s.lap_count > 0)
+                        {
+                            "Re-detect Laps"
+                        } else {
+                            "Detect Laps"
+                        };
+                        if ui
+                            .button(detect_label)
+                            .on_hover_text(
+                                "Auto-detect individual GPS laps inside the selected stint and compare the 2 fastest laps",
+                            )
+                            .clicked()
+                        {
+                            if let Some(s) = &active_stint {
+                                self.auto_detect_attempted.remove(&s.id);
+                            }
+                            self.filter_mode = LapFilterMode::LapsOnly;
+                            self.cached = None;
+                            action_queue.push(action::AppAction::DetectLaps {
+                                gate: None,
+                                range_ms: scoped_range,
+                                auto_compare_best_two: true,
+                            });
+                            ui.close();
+                        }
+                        ui.checkbox(&mut self.show_full_kpis, "Full KPI Columns");
+                        if ui
+                            .add_enabled(has_any_rows, egui::Button::new("Copy Table CSV"))
+                            .clicked()
+                        {
+                            copy_csv = true;
+                            ui.close();
+                        }
+                    });
+            },
+        );
 
         if let Some(stint) = jump_to_stint {
             action_queue.push(action::AppAction::FocusAnnotation {
@@ -668,59 +731,6 @@ impl LapSummary {
             return egui_tiles::UiResponse::None;
         }
 
-        // Pinned Mean +/- Std KPI strip
-        let stat_rows: Vec<&LapSummaryRow> = if selected_ids.len() >= 2 {
-            cached
-                .rows
-                .iter()
-                .filter(|r| {
-                    r.annotation_id
-                        .as_ref()
-                        .is_some_and(|id| selected_ids.iter().any(|s| s == id))
-                })
-                .collect()
-        } else {
-            cached
-                .rows
-                .iter()
-                .filter(|r| r.metrics.distance_m >= 50.0 || cached.rows.len() <= 2)
-                .collect()
-        };
-        if stat_rows.len() >= 2 {
-            let ms_of = |f: fn(&LapSummaryRow) -> f64| {
-                let vals: Vec<f64> = stat_rows.iter().map(|r| f(r)).collect();
-                daqcore::analysis::MeanStd::from_slice(&vals)
-            };
-            let dur_s = ms_of(|r| r.metrics.duration_s);
-            let wh_s = ms_of(|r| r.metrics.net_energy_wh);
-            let pwr_s = ms_of(|r| r.metrics.rms_power_kw);
-            let lat_s = ms_of(|r| r.metrics.max_lat_g);
-            let accent = if ui.visuals().dark_mode {
-                Color32::from_rgb(245, 158, 11)
-            } else {
-                Color32::from_rgb(180, 83, 9)
-            };
-            let scope_lbl = if selected_ids.len() >= 2 {
-                format!("Compared (n={})", stat_rows.len())
-            } else if let Some(s) = &active_stint {
-                format!("{} Laps (n={})", s.name, stat_rows.len())
-            } else {
-                format!("Runs (n={})", stat_rows.len())
-            };
-            ui.label(
-                egui::RichText::new(format!(
-                    "{scope_lbl} Mean ± Std:  Time {} s | Net {} Wh | RMS {} kW | Max |Ay| {} g",
-                    format_mean_std(dur_s, 2),
-                    format_mean_std(wh_s, 1),
-                    format_mean_std(pwr_s, 1),
-                    format_mean_std(lat_s, 2),
-                ))
-                .monospace()
-                .size(10.5)
-                .color(accent),
-            );
-        }
-
         // Build sorted view indices
         let mut order: Vec<usize> = (0..cached.rows.len()).collect();
         order.sort_by(|&a, &b| {
@@ -795,7 +805,7 @@ impl LapSummary {
                     .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                     .column(Column::exact(22.0)) // R (Reference)
                     .column(Column::exact(24.0)) // + (Overlay)
-                    .column(Column::initial(114.0).at_least(86.0)); // Lap / Run
+                    .column(Column::initial(88.0).at_least(72.0)); // Lap / Run
                 if show_stint_drilldown {
                     table = table.column(Column::initial(64.0).at_least(56.0)); // Laps drill-down
                 }
@@ -803,11 +813,11 @@ impl LapSummary {
                     .column(Column::initial(50.0).at_least(44.0)) // Time
                     .column(Column::initial(54.0).at_least(46.0)) // Δ Ref / Δ Best
                     .column(Column::initial(46.0).at_least(40.0)) // Dist
-                    .column(Column::initial(72.0).at_least(62.0)) // Avg/Max m/s
                     .column(Column::initial(48.0).at_least(42.0)) // Net Wh
                     .column(Column::initial(54.0).at_least(46.0)); // Max |Ay|
                 if show_full {
                     table = table
+                        .column(Column::initial(72.0).at_least(62.0)) // Avg/Max m/s
                         .column(Column::initial(48.0).at_least(42.0)) // Pack %
                         .column(Column::initial(52.0).at_least(44.0)) // Regen %
                         .column(Column::initial(76.0).at_least(64.0)) // Avg/RMS kW
@@ -877,12 +887,12 @@ impl LapSummary {
                             ui.label(egui::RichText::new(delta_hdr_label).strong().small());
                         });
                         sort_hdr(&mut header, "Dist", SortColumn::Distance);
-                        header.col(|ui| {
-                            ui.label(egui::RichText::new("Avg/Max m/s").strong().small());
-                        });
                         sort_hdr(&mut header, "Wh", SortColumn::NetEnergy);
                         sort_hdr(&mut header, "Max |Ay|", SortColumn::MaxLatG);
                         if show_full {
+                            header.col(|ui| {
+                                ui.label(egui::RichText::new("Avg/Max m/s").strong().small());
+                            });
                             header.col(|ui| {
                                 ui.label(egui::RichText::new("Pack %").strong().small())
                                     .on_hover_text(format!(
@@ -1030,9 +1040,14 @@ impl LapSummary {
                                         }
                                     }
                                 });
-                                // Column 3: Lap / Run Name
+                                // Column 3: Lap / Run Name (compact — Time column sits right beside it)
                                 tr.col(|ui| {
-                                    let label = egui::RichText::new(&row.name)
+                                    let display_name = if is_lap {
+                                        crate::workspace::compact_lap_name(&row.name)
+                                    } else {
+                                        row.name.as_str()
+                                    };
+                                    let label = egui::RichText::new(display_name)
                                         .font(mono.clone())
                                         .color(if let Some(col) = slot_color {
                                             col
@@ -1042,9 +1057,15 @@ impl LapSummary {
                                             ui.visuals().text_color()
                                         });
                                     let tip = if selected_ids.is_empty() {
-                                        "Click to inspect lap · Click R or + to start comparing"
+                                        format!(
+                                            "{}\nClick to inspect · Click R or + to compare",
+                                            row.name
+                                        )
                                     } else {
-                                        "Click to compare against pinned REF lap · Shift+Click to add as additional overlay"
+                                        format!(
+                                            "{}\nClick to compare against REF · Shift+Click to add overlay",
+                                            row.name
+                                        )
                                     };
                                     let resp = ui
                                         .selectable_label(is_selected, label)
@@ -1142,15 +1163,6 @@ impl LapSummary {
                                 });
                                 tr.col(|ui| {
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{:.1}/{:.1}",
-                                            m.avg_speed_mps, m.max_speed_mps
-                                        ))
-                                        .font(mono.clone()),
-                                    );
-                                });
-                                tr.col(|ui| {
-                                    ui.label(
                                         egui::RichText::new(format!("{:.1}", m.net_energy_wh))
                                             .font(mono.clone()),
                                     );
@@ -1162,6 +1174,15 @@ impl LapSummary {
                                     );
                                 });
                                 if show_full {
+                                    tr.col(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{:.1}/{:.1}",
+                                                m.avg_speed_mps, m.max_speed_mps
+                                            ))
+                                            .font(mono.clone()),
+                                        );
+                                    });
                                     tr.col(|ui| {
                                         let usable_wh = (pack_usable_kwh * 1000.0).max(1.0);
                                         let pct = 100.0 * m.net_energy_wh / usable_wh;
@@ -1304,7 +1325,6 @@ impl LapSummary {
                                             .color(accent),
                                     );
                                 });
-                                tr.col(|_| {}); // Avg/Max m/s
                                 tr.col(|ui| {
                                     ui.label(
                                         egui::RichText::new(format_mean_std(wh_s, 1))
@@ -1320,6 +1340,7 @@ impl LapSummary {
                                     );
                                 });
                                 if show_full {
+                                    tr.col(|_| {}); // Avg/Max m/s
                                     tr.col(|_| {}); // Pack %
                                     tr.col(|ui| {
                                         ui.label(
@@ -1434,16 +1455,19 @@ fn best_overlapping_stint(
 }
 
 fn format_stint_combo_label(s: &StintSummary) -> String {
-    let dur_s = (s.end_utc_ms - s.start_utc_ms).max(0) / 1000;
-    let dur_str = if dur_s >= 60 {
-        format!("{}m{:02}s", dur_s / 60, dur_s % 60)
-    } else {
-        format!("{dur_s}s")
-    };
+    let short = s
+        .name
+        .strip_prefix("Driving ")
+        .unwrap_or(s.name.as_str());
     if s.lap_count > 0 {
-        format!("{} ({dur_str}, {} laps)", s.name, s.lap_count)
+        format!("{short} ({} laps)", s.lap_count)
     } else {
-        format!("{} ({dur_str})", s.name)
+        let dur_s = (s.end_utc_ms - s.start_utc_ms).max(0) / 1000;
+        if dur_s >= 60 {
+            format!("{short} ({}m{:02}s)", dur_s / 60, dur_s % 60)
+        } else {
+            format!("{short} ({dur_s}s)")
+        }
     }
 }
 
@@ -1676,5 +1700,81 @@ mod tests {
         let csv = rows_to_csv(&sample_rows);
         assert!(csv.contains("duration_s,distance_m"));
         assert!(csv.contains("\"Lap 1\",\"lap\",62.500,980.0"));
+    }
+
+    #[test]
+    fn compact_lap_name_and_short_signal_name_strip_redundant_suffixes() {
+        assert_eq!(crate::workspace::compact_lap_name("Lap 5 (29.88s)"), "Lap 5");
+        assert_eq!(
+            crate::workspace::compact_lap_name("Lap 11 (17.59s)"),
+            "Lap 11"
+        );
+        assert_eq!(
+            crate::workspace::compact_lap_name("Driving Stint #13"),
+            "Driving Stint #13"
+        );
+        assert_eq!(
+            crate::workspace::compact_lap_name("Endurance Attempt (Couple Laps)"),
+            "Endurance Attempt (Couple Laps)"
+        );
+        assert_eq!(
+            crate::workspace::short_signal_name("vd.speed_mps"),
+            "speed_mps"
+        );
+        assert_eq!(
+            crate::workspace::short_signal_name("IMU_acceleration.Y_axis"),
+            "Y_axis"
+        );
+    }
+
+    #[test]
+    fn lap_summary_header_height_is_invariant_across_selection_counts() {
+        let t0 = daqcore::time::Time::from_unix_millis(1_794_500_000_000);
+        let mut router =
+            daqcore::router::VirtualTimelineRouter::live(t0, 60.0).expect("live router");
+        let ctx = egui::Context::default();
+        crate::ui::theme::store_theme(
+            &ctx,
+            crate::ui::theme::ThemeSelection::default().get_colors(),
+        );
+        let mut w = LapSummary::new(1);
+        w.filter_mode = LapFilterMode::AllRuns;
+
+        let measure_table_top_y = |router: &daqcore::router::VirtualTimelineRouter,
+                                   w: &mut LapSummary|
+         -> f32 {
+            let view = workspace_view::WorkspaceDataView::new(router);
+            let mut actions = Vec::new();
+            let raw_input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(460.0, 320.0),
+                )),
+                ..Default::default()
+            };
+            let mut end_y = 0.0_f32;
+            let _ = ctx.run(raw_input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = w.show(ui, &view, &mut actions);
+                    end_y = ui.min_rect().height();
+                });
+            });
+            end_y
+        };
+
+        let h0 = measure_table_top_y(&router, &mut w);
+        for i in 1..=4 {
+            let start = t0.unix_millis() + i * 5_000;
+            router.timeline_mut().toggle_comparison_annotation(
+                format!("lap_{i}"),
+                start,
+                Some(start + 4_000),
+            );
+            let hi = measure_table_top_y(&router, &mut w);
+            assert!(
+                (hi - h0).abs() < 1.0,
+                "LapSummary height shifted from {h0} to {hi} with {i} selected laps"
+            );
+        }
     }
 }
