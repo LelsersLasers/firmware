@@ -6,8 +6,8 @@ pub mod params;
 
 pub use align::{
     AlignedXY, AlignedXYZ, TargetGrid, align_series_map, align_xy_pairs, align_xyz_triples,
-    infer_series_staleness_ms, resample_continuous_linear, resample_discrete_hold,
-    series_to_timestamp_values,
+    infer_series_staleness_ms, infer_signal_series_staleness_ms, resample_continuous_linear,
+    resample_discrete_hold, series_to_timestamp_values,
 };
 pub use distance::{
     DEFAULT_SPEED_INTEGRATION_GAP_MS, DistanceSeries, compute_distance_axis,

@@ -1040,7 +1040,7 @@ impl Scope {
                 for (ch_idx, ch) in self.channels.iter().enumerate() {
                     let unit_idx = channel_unit_group[ch_idx];
                     let ch_max_gap_ms = channel_max_gap_ms(view.router, &ch.signal_id, max_gap_ms);
-                    let query_pad_ms = ch_max_gap_ms.max(3_000);
+                    let query_pad_ms = ch_max_gap_ms.max(6_000);
                     let padded_range =
                         start_ms.saturating_sub(query_pad_ms)..=end_ms.saturating_add(query_pad_ms);
                     let series = view.query_signal_range(&ch.signal_id, padded_range, resolution);
@@ -1756,53 +1756,6 @@ fn channel_max_gap_ms(
     base_max_gap_ms.max(max_period_ms.saturating_mul(3))
 }
 
-/// Infer a minimum gap-break threshold from the actual sample/bucket cadence of `series`
-/// (up to 64 consecutive pairs with `0 < dt <= 5_000 ms`).
-///
-/// This ensures that:
-/// 1. When `window <= 900 s` requests `Overview10Hz` or `FullRes` (`max_gap_ms = 500 ms`),
-///    any partition that returns an `Overview1Hz` (`1,000 ms` bucket) fallback (e.g. while
-///    offline or while `overview_10hz.parquet` / `full_res.parquet` is downloading) uses
-///    `effective_max_gap_ms >= 3,000 ms` instead of breaking every 1-second bucket with `NaN`.
-/// 2. Signals from older DBCs where `nominal_period_ms` is `None` (or logged at 1–5 Hz)
-///    also adapt automatically to their observed cadence.
-fn infer_series_gap_threshold_ms(
-    series: &daqcore::router::SignalSeries,
-    base_max_gap_ms: i64,
-) -> i64 {
-    let mut dts: Vec<i64> = Vec::with_capacity(64);
-    match series {
-        daqcore::router::SignalSeries::Exact { timestamps_ms, .. } => {
-            for pair in timestamps_ms.windows(2) {
-                let dt = pair[1] - pair[0];
-                if dt > 0 && dt <= 5_000 {
-                    dts.push(dt);
-                    if dts.len() >= 64 {
-                        break;
-                    }
-                }
-            }
-        }
-        daqcore::router::SignalSeries::Envelope(buckets) => {
-            for pair in buckets.windows(2) {
-                let dt = pair[1].utc_ms - pair[0].utc_ms;
-                if dt > 0 && dt <= 5_000 {
-                    dts.push(dt);
-                    if dts.len() >= 64 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if dts.is_empty() {
-        return base_max_gap_ms;
-    }
-    dts.sort_unstable();
-    let median_dt = dts[dts.len() / 2];
-    base_max_gap_ms.max(median_dt.saturating_mul(3))
-}
-
 /// Convert a [`daqcore::router::SignalSeries`] into decimated mean line points AND convex
 /// trapezoid `[min, max]` polygon quads for shaded envelope rendering.
 pub fn series_to_points_and_bands(
@@ -1811,7 +1764,7 @@ pub fn series_to_points_and_bands(
     max_gap_ms: i64,
     pixels: usize,
 ) -> (Vec<[f64; 2]>, Vec<[[f64; 2]; 4]>) {
-    let effective_gap_ms = infer_series_gap_threshold_ms(series, max_gap_ms);
+    let effective_gap_ms = daqcore::analysis::infer_signal_series_staleness_ms(series, max_gap_ms);
     match series {
         daqcore::router::SignalSeries::Exact {
             timestamps_ms,
@@ -2524,6 +2477,44 @@ mod tests {
             "1 Hz fallback envelope must not have NaN breaks when window < 900s: {fb_pts:?}"
         );
         assert_eq!(fb_quads.len(), 9);
+    }
+
+    #[test]
+    fn bursty_thermal_and_slow_oil_temp_series_connect_while_real_outages_break() {
+        let base_ms = 1_778_454_117_000_i64;
+        // Bursty 2 Hz thermal signal (500 ms bursts with 4.0–4.5 s gaps) plus a real 20 s outage
+        let bursty = daqcore::router::SignalSeries::Exact {
+            timestamps_ms: vec![
+                base_ms,
+                base_ms + 500,
+                base_ms + 4_500,
+                base_ms + 5_000,
+                base_ms + 9_500,
+                base_ms + 10_000,
+                base_ms + 30_000,
+                base_ms + 30_500,
+            ],
+            values: vec![49.0, 49.2, 50.0, 50.2, 51.0, 51.2, 55.0, 55.1],
+        };
+        let (pts, _) = series_to_points_and_bands(&bursty, base_ms, 1_500, 800);
+        // Exactly one NaN break should exist — across the 20 s outage, NOT the 4.0–4.5 s bursts
+        let nan_count = pts.iter().filter(|p| !p[1].is_finite()).count();
+        assert_eq!(
+            nan_count, 1,
+            "expected exactly 1 NaN break across the 20 s outage, got {nan_count}: {pts:?}"
+        );
+
+        // Clean 0.25 Hz oil temperature signal (4,000 ms cadence) with FullRes base_gap = 250 ms
+        let oil = daqcore::router::SignalSeries::Exact {
+            timestamps_ms: (0..6).map(|i| base_ms + i * 4_000).collect(),
+            values: vec![60.0, 60.5, 61.0, 61.5, 62.0, 62.5],
+        };
+        let (oil_pts, _) = series_to_points_and_bands(&oil, base_ms, 250, 800);
+        assert_eq!(oil_pts.len(), 6);
+        assert!(
+            oil_pts.iter().all(|p| p[0].is_finite() && p[1].is_finite()),
+            "0.25 Hz oil temp trace must not break into NaNs: {oil_pts:?}"
+        );
     }
 
     #[test]

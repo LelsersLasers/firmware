@@ -566,6 +566,17 @@ impl Scope {
                             .color(color)
                             .radius(effective_width + 1.0),
                     );
+                } else {
+                    // Isolated finite points (surrounded by NaN gap breaks or trace bounds) cannot
+                    // form a line segment and would otherwise render 0 pixels in Line/Steps mode.
+                    let isolated = isolated_finite_points(&trace.mean_points);
+                    if !isolated.is_empty() {
+                        plot.points(
+                            egui_plot::Points::new(trace.name.clone(), isolated)
+                                .color(color)
+                                .radius((effective_width + 1.0).max(2.5)),
+                        );
+                    }
                 }
             }
             let theme = ui::theme::get_theme(plot.ctx());
@@ -1316,5 +1327,57 @@ impl Scope {
             self.y_bounds_override = None;
             self.cached_data = None;
         }
+    }
+}
+
+/// Extract finite `[x, y]` points that have no adjacent finite neighbor (preceded by start/`NaN`
+/// AND followed by end/`NaN`). In `TraceMode::Line` / `TraceMode::Steps`, `egui_plot::Line`
+/// draws zero pixels for single-point runs, so rendering these as markers ensures real logged
+/// samples never silently disappear across dropouts.
+fn isolated_finite_points(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let is_finite = |pt: &[f64; 2]| pt[0].is_finite() && pt[1].is_finite();
+    let mut isolated = Vec::new();
+    for (idx, pt) in points.iter().enumerate() {
+        if !is_finite(pt) {
+            continue;
+        }
+        let prev_finite = idx > 0 && is_finite(&points[idx - 1]);
+        let next_finite = idx + 1 < points.len() && is_finite(&points[idx + 1]);
+        if !prev_finite && !next_finite {
+            isolated.push(*pt);
+        }
+    }
+    isolated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::isolated_finite_points;
+
+    #[test]
+    fn isolated_finite_points_detects_singletons_and_skips_connected_segments() {
+        assert!(isolated_finite_points(&[]).is_empty());
+
+        // Single finite sample in the whole window
+        assert_eq!(isolated_finite_points(&[[1.5, 42.0]]), vec![[1.5, 42.0]]);
+
+        // Connected two-point segment -> no isolated points
+        assert!(isolated_finite_points(&[[0.0, 10.0], [1.0, 11.0]]).is_empty());
+
+        // Mixed: isolated at start, connected middle segment, isolated between NaNs, isolated at end
+        let pts = [
+            [0.0, 50.0],
+            [2.0, f64::NAN],
+            [4.0, 51.0],
+            [4.5, 51.5],
+            [7.0, f64::NAN],
+            [9.0, 52.0],
+            [11.0, f64::NAN],
+            [13.0, 53.0],
+        ];
+        assert_eq!(
+            isolated_finite_points(&pts),
+            vec![[0.0, 50.0], [9.0, 52.0], [13.0, 53.0]]
+        );
     }
 }
