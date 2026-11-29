@@ -258,29 +258,82 @@ pub fn series_to_timestamp_values(series: &SignalSeries) -> (Vec<i64>, Vec<f64>)
     }
 }
 
-/// Infer a per-series staleness threshold from the observed sample cadence of `timestamps_ms`
-/// (inspecting up to 64 consecutive pairs with `0 < dt <= 2_000 ms`, ignoring unlogged gaps `> 2 s`).
-///
-/// This ensures low-rate signals (such as 2 Hz `INV*_TEMPS` transmitted every `500 ms`) interpolate
-/// across their normal sample period (`3 * 500 ms = 1,500 ms`) when aligned at `FullRes` alongside
-/// staggered or higher-rate channels, while keeping `base_staleness_ms` (`250 ms`) for fast signals.
-pub fn infer_series_staleness_ms(timestamps_ms: &[i64], base_staleness_ms: i64) -> i64 {
-    let mut dts: Vec<i64> = Vec::with_capacity(64);
-    for pair in timestamps_ms.windows(2) {
-        let dt = pair[1].saturating_sub(pair[0]);
-        if dt > 0 && dt <= 2_000 {
-            dts.push(dt);
-            if dts.len() >= 64 {
-                break;
-            }
-        }
-    }
+/// Maximum consecutive timestamp delta (`6 s`) considered part of a signal's active
+/// cadence rather than an unlogged outage (covers slow 0.2–0.25 Hz channels such as
+/// gearbox oil temperatures as well as 3–4.5 s inter-burst CAN logger gaps).
+const MAX_CADENCE_SAMPLE_DT_MS: i64 = 6_000;
+
+/// Signals whose median sample period is at least `200 ms` (`<= 5 Hz`) are treated as
+/// low-rate channels whose gap threshold should also accommodate recurring bursty gaps.
+const LOW_RATE_CADENCE_MS: i64 = 200;
+
+/// Upper bound on the inferred cadence threshold (`12 s`) so genuine power-off or
+/// logger outages still break cleanly into `NaN` gaps.
+const MAX_INFERRED_STALENESS_MS: i64 = 12_000;
+
+/// Maximum number of consecutive in-range `dt` samples inspected when inferring cadence.
+const CADENCE_SAMPLE_LIMIT: usize = 64;
+
+fn infer_dt_gap_threshold_ms(mut dts: Vec<i64>, base_staleness_ms: i64) -> i64 {
     if dts.is_empty() {
         return base_staleness_ms;
     }
     dts.sort_unstable();
     let median_dt = dts[(dts.len() - 1) / 2];
-    base_staleness_ms.max(median_dt.saturating_mul(3))
+    let mut inferred = median_dt.saturating_mul(3);
+    if median_dt >= LOW_RATE_CADENCE_MS {
+        let p90_idx = ((dts.len() - 1) * 9) / 10;
+        let p90_dt = dts[p90_idx];
+        inferred = inferred.max(p90_dt.saturating_mul(3) / 2);
+    }
+    base_staleness_ms.max(inferred.min(MAX_INFERRED_STALENESS_MS))
+}
+
+/// Infer a per-series staleness / gap-break threshold from the observed sample cadence of
+/// `timestamps_ms` (inspecting up to 64 consecutive pairs with `0 < dt <= 6_000 ms`, ignoring
+/// genuine unlogged outages `> 6 s`).
+///
+/// - Fast signals (`median_dt < 200 ms`, `> 5 Hz`) use `max(base_staleness_ms, median_dt * 3)` so
+///   real 1-second dropouts are never bridged.
+/// - Low-rate signals (`median_dt >= 200 ms`, `<= 5 Hz`) use `max(median_dt * 3, p90_dt * 1.5)`
+///   capped at `12_000 ms`. This keeps clean 2 Hz (`500 ms -> 1,500 ms`), 1 Hz (`1,000 ms -> 3,000 ms`),
+///   and 0.25 Hz (`4,000 ms -> 12,000 ms`) signals intact, and bridges recurring 3–4.5 s inter-burst
+///   gaps on bursty thermal channels without hiding multi-second outages or single-event dropouts.
+pub fn infer_series_staleness_ms(timestamps_ms: &[i64], base_staleness_ms: i64) -> i64 {
+    let mut dts: Vec<i64> = Vec::with_capacity(CADENCE_SAMPLE_LIMIT);
+    for pair in timestamps_ms.windows(2) {
+        let dt = pair[1].saturating_sub(pair[0]);
+        if dt > 0 && dt <= MAX_CADENCE_SAMPLE_DT_MS {
+            dts.push(dt);
+            if dts.len() >= CADENCE_SAMPLE_LIMIT {
+                break;
+            }
+        }
+    }
+    infer_dt_gap_threshold_ms(dts, base_staleness_ms)
+}
+
+/// Infer a staleness / gap-break threshold directly from a [`SignalSeries`] (`Exact` or
+/// `Envelope`) without copying its timestamp vector.
+pub fn infer_signal_series_staleness_ms(series: &SignalSeries, base_staleness_ms: i64) -> i64 {
+    match series {
+        SignalSeries::Exact { timestamps_ms, .. } => {
+            infer_series_staleness_ms(timestamps_ms, base_staleness_ms)
+        }
+        SignalSeries::Envelope(buckets) => {
+            let mut dts: Vec<i64> = Vec::with_capacity(CADENCE_SAMPLE_LIMIT);
+            for pair in buckets.windows(2) {
+                let dt = pair[1].utc_ms.saturating_sub(pair[0].utc_ms);
+                if dt > 0 && dt <= MAX_CADENCE_SAMPLE_DT_MS {
+                    dts.push(dt);
+                    if dts.len() >= CADENCE_SAMPLE_LIMIT {
+                        break;
+                    }
+                }
+            }
+            infer_dt_gap_threshold_ms(dts, base_staleness_ms)
+        }
+    }
 }
 
 /// Align a map of named [`SignalSeries`] onto a shared timestamp grid using staleness-aware
@@ -464,5 +517,79 @@ mod tests {
         assert_eq!(xy.timestamps_ms, vec![1000, 1050, 1100]);
         assert_eq!(xy.x_values, vec![1.0, 2.0, 3.0]);
         assert_eq!(xy.y_values, vec![10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn infers_staleness_for_fast_clean_low_rate_and_bursty_thermal_cadences() {
+        // 1. Clean 100 Hz signal -> keeps base staleness (250 ms)
+        let fast_100hz: Vec<i64> = (0..50).map(|i| i * 10).collect();
+        assert_eq!(infer_series_staleness_ms(&fast_100hz, 250), 250);
+
+        // 2. Fast 10 Hz signal with a 1,000 ms dropout -> stays strict (300 ms), never bridges 1 s
+        let fast_with_gap = vec![0, 100, 200, 1200, 1300];
+        assert_eq!(infer_series_staleness_ms(&fast_with_gap, 250), 300);
+
+        // 3. Clean 2 Hz signal (INV*_TEMPS on clean days) -> 3 * 500 ms = 1,500 ms
+        let clean_2hz: Vec<i64> = (0..20).map(|i| i * 500).collect();
+        assert_eq!(infer_series_staleness_ms(&clean_2hz, 250), 1_500);
+
+        // 4. Clean 2 Hz signal with ONE isolated 5 s dropout -> P90 is still 500 ms -> 1,500 ms
+        let mut clean_2hz_one_drop: Vec<i64> = (0..12).map(|i| i * 500).collect();
+        clean_2hz_one_drop.push(clean_2hz_one_drop.last().unwrap() + 5_000);
+        assert_eq!(infer_series_staleness_ms(&clean_2hz_one_drop, 250), 1_500);
+
+        // 5. Bursty 2 Hz thermal signal (500 ms bursts separated by 3.5–4.5 s gaps, as on May 3/10)
+        //    -> P90 is 4,000–4,500 ms -> 6,000–6,750 ms, bridging inter-burst gaps but breaking >8 s
+        let bursty_2hz = vec![
+            0, 500, 1_000, 5_000, 5_500, 6_000, 10_500, 11_000, 11_500, 15_500, 16_000,
+        ];
+        let bursty_staleness = infer_series_staleness_ms(&bursty_2hz, 250);
+        assert!(
+            (6_000..=7_000).contains(&bursty_staleness),
+            "expected bursty 2 Hz staleness in 6..=7 s, got {bursty_staleness} ms"
+        );
+
+        // 6. Clean 0.25 Hz oil temperature signal (4,000 ms period) -> 12,000 ms
+        let oil_025hz: Vec<i64> = (0..10).map(|i| i * 4_000).collect();
+        assert_eq!(infer_series_staleness_ms(&oil_025hz, 250), 12_000);
+
+        // 7. Genuine >6 s outage with only two samples 15 s apart -> falls back to base (does not bridge)
+        assert_eq!(infer_series_staleness_ms(&[0, 15_000], 250), 250);
+
+        // 8. Overview1Hz Envelope fallback -> 3,000 ms
+        let env = SignalSeries::Envelope(
+            (0..10)
+                .map(|i| crate::router::EnvelopePoint {
+                    utc_ms: i * 1_000,
+                    min: 20.0,
+                    max: 21.0,
+                    mean: 20.5,
+                })
+                .collect(),
+        );
+        assert_eq!(infer_signal_series_staleness_ms(&env, 500), 3_000);
+    }
+
+    #[test]
+    fn align_xy_pairs_keeps_bursty_thermal_vs_high_rate_power_samples() {
+        // High-rate power channel (10 Hz) over 10 s
+        let power_ts: Vec<i64> = (0..=100).map(|i| i * 100).collect();
+        let power_vals: Vec<f64> = power_ts.iter().map(|t| (*t as f64) * 0.01).collect();
+        let x = SignalSeries::Exact {
+            timestamps_ms: power_ts,
+            values: power_vals,
+        };
+        // Bursty thermal channel (500 ms bursts with 4,000 ms gaps)
+        let y = SignalSeries::Exact {
+            timestamps_ms: vec![0, 500, 4_500, 5_000, 9_000, 9_500],
+            values: vec![50.0, 50.2, 51.0, 51.2, 52.0, 52.2],
+        };
+        let xy = align_xy_pairs(&x, &y, 250);
+        // Should interpolate smoothly across the 4,000 ms inter-burst gaps instead of dropping them
+        assert!(
+            xy.timestamps_ms.len() >= 90,
+            "expected >= 90 aligned XY samples across bursty thermal window, got {}",
+            xy.timestamps_ms.len()
+        );
     }
 }
