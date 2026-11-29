@@ -11,6 +11,8 @@ pub struct WorkspaceDataView<'a> {
     view_time: daqcore::time::Time,
     hover_utc_ms: Cell<Option<i64>>,
     hover_distance_m: Cell<Option<f64>>,
+    comparison_distance_window_m: Option<(f64, f64)>,
+    requested_comparison_distance_window_m: Cell<Option<Option<(f64, f64)>>>,
     requested_setpoint_utc_ms: Cell<Option<i64>>,
     requested_zoom: Cell<Option<(i64, f64)>>,
     requested_zoom_range_ms: Cell<Option<(i64, i64)>>,
@@ -31,6 +33,15 @@ impl<'a> WorkspaceDataView<'a> {
         hover_utc_ms: Option<i64>,
         hover_distance_m: Option<f64>,
     ) -> Self {
+        Self::with_hover_and_distance_window(router, hover_utc_ms, hover_distance_m, None)
+    }
+
+    pub fn with_hover_and_distance_window(
+        router: &'a daqcore::router::VirtualTimelineRouter,
+        hover_utc_ms: Option<i64>,
+        hover_distance_m: Option<f64>,
+        comparison_distance_window_m: Option<(f64, f64)>,
+    ) -> Self {
         let timeline = router.timeline();
         let view_time = if timeline.is_live() {
             daqcore::time::Time::now()
@@ -44,6 +55,8 @@ impl<'a> WorkspaceDataView<'a> {
             view_time,
             hover_utc_ms: Cell::new(hover_utc_ms),
             hover_distance_m: Cell::new(hover_distance_m),
+            comparison_distance_window_m,
+            requested_comparison_distance_window_m: Cell::new(None),
             requested_setpoint_utc_ms: Cell::new(None),
             requested_zoom: Cell::new(None),
             requested_zoom_range_ms: Cell::new(None),
@@ -173,6 +186,22 @@ impl<'a> WorkspaceDataView<'a> {
     /// Pending timeline pan delta (`ms`) requested during this render pass.
     pub fn requested_pan_delta_ms(&self) -> Option<i64> {
         self.requested_pan_delta_ms.get()
+    }
+
+    /// Shared zoomed track-distance window `(min_m, max_m)` during multi-lap comparison.
+    pub fn comparison_distance_window_m(&self) -> Option<(f64, f64)> {
+        self.comparison_distance_window_m
+    }
+
+    /// Request updating (or clearing with `None`) the shared zoomed track-distance window.
+    pub fn request_comparison_distance_window(&self, window: Option<(f64, f64)>) {
+        self.requested_comparison_distance_window_m
+            .set(Some(window));
+    }
+
+    /// Pending comparison distance window update requested during this render pass.
+    pub fn requested_comparison_distance_window(&self) -> Option<Option<(f64, f64)>> {
+        self.requested_comparison_distance_window_m.get()
     }
 
     /// Request opening the dataset export modal.

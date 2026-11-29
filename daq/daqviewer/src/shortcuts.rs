@@ -92,6 +92,14 @@ impl ShortcutHandler {
                 actions.push(action::AppAction::JumpStint { direction: 1 });
             }
 
+            // `P` / `N` = step previous / next comparison overlay lap (MoTeC i2 convention)
+            if !input.modifiers.any() && input.key_pressed(eframe::egui::Key::P) {
+                actions.push(action::AppAction::StepComparisonOverlay { direction: -1 });
+            }
+            if !input.modifiers.any() && input.key_pressed(eframe::egui::Key::N) {
+                actions.push(action::AppAction::StepComparisonOverlay { direction: 1 });
+            }
+
             let shift_only = input.modifiers.shift_only();
             let alt_only = input.modifiers.alt
                 && !input.modifiers.command
