@@ -1193,15 +1193,9 @@ impl Scope {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    // Fixed left-anchored icon controls (never shift on hover, zoom, or compare)
                     if ui::scope_legend::toggle_button(ui, self.show_legend).clicked() {
                         self.show_legend = !self.show_legend;
-                    }
-                    if self.solo_channel.is_some()
-                        && ui
-                            .add(ui::scope_icons::toolbar_button("Exit solo"))
-                            .clicked()
-                    {
-                        self.solo_channel = None;
                     }
                     if ui::scope_icons::measurements_button(ui, self.measurements.enabled).clicked()
                     {
@@ -1218,101 +1212,6 @@ impl Scope {
                             ui::scope_settings::Destination::Left,
                         ));
                         self.search_query.clear();
-                    }
-                    if is_comparison {
-                        if let Some((d0, d1)) = view.comparison_distance_window_m()
-                            && self.x_axis_mode == ScopeXAxisMode::TrackDistance
-                            && ui
-                                .add(ui::scope_icons::toolbar_button(&format!(
-                                    "{d0:.0}-{d1:.0}m ×"
-                                )))
-                                .on_hover_text(
-                                    "Reset corner distance zoom to full lap (or double-click plot)",
-                                )
-                                .clicked()
-                        {
-                            view.request_comparison_distance_window(None);
-                        }
-                        if self.channels.len() == 1 && entries.len() >= 2 {
-                            let ch = &self.channels[0];
-                            if is_lap_delta_signal(&ch.signal_id) {
-                                if let Some(val_str) = entries[1].value.as_deref() {
-                                    let is_losing = val_str
-                                        .split_whitespace()
-                                        .next()
-                                        .and_then(|s| s.parse::<f64>().ok())
-                                        .is_some_and(|v| v > 0.005);
-                                    let is_gaining = val_str
-                                        .split_whitespace()
-                                        .next()
-                                        .and_then(|s| s.parse::<f64>().ok())
-                                        .is_some_and(|v| v < -0.005);
-                                    let delta_col = if is_losing {
-                                        eframe::egui::Color32::from_rgb(239, 68, 68)
-                                    } else if is_gaining {
-                                        eframe::egui::Color32::from_rgb(34, 197, 94)
-                                    } else {
-                                        ui.visuals().weak_text_color()
-                                    };
-                                    ui.label(
-                                        eframe::egui::RichText::new(format!("Δ {val_str}"))
-                                            .monospace()
-                                            .strong()
-                                            .size(10.5)
-                                            .color(delta_col),
-                                    );
-                                }
-                            } else {
-                                let ref_v = entries[0].value.as_deref().unwrap_or("--");
-                                let cmp_v = entries[1].value.as_deref().unwrap_or("--");
-                                ui.label(
-                                    eframe::egui::RichText::new(format!("R {ref_v}"))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(entries[0].color),
-                                );
-                                ui.label(
-                                    eframe::egui::RichText::new(format!("C {cmp_v}"))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(entries[1].color),
-                                );
-                                if let (Some(r_num), Some(c_num)) = (
-                                    ref_v
-                                        .split_whitespace()
-                                        .next()
-                                        .and_then(|s| s.parse::<f64>().ok()),
-                                    cmp_v
-                                        .split_whitespace()
-                                        .next()
-                                        .and_then(|s| s.parse::<f64>().ok()),
-                                ) {
-                                    let diff = c_num - r_num;
-                                    ui.label(
-                                        eframe::egui::RichText::new(format!("Δ {diff:+.2}"))
-                                            .monospace()
-                                            .size(10.5)
-                                            .color(ui.visuals().weak_text_color()),
-                                    );
-                                }
-                            }
-                        } else {
-                            ui.label(
-                                eframe::egui::RichText::new(format!(
-                                    "Comparing ({})",
-                                    comparison_annotations.len()
-                                ))
-                                .small(),
-                            );
-                        }
-                    }
-                    if self.x_axis_mode != ScopeXAxisMode::UtcTime
-                        && ui
-                            .add(ui::scope_icons::toolbar_button(self.x_axis_mode.label()))
-                            .on_hover_text("Use time axis")
-                            .clicked()
-                    {
-                        self.x_axis_mode = ScopeXAxisMode::UtcTime;
                     }
 
                     eframe::egui::containers::menu::MenuButton::from_button(
@@ -1488,15 +1387,138 @@ impl Scope {
                             ui.close();
                         }
                     });
-                    if !self.show_legend
-                        && let Some(action) = ui::scope_legend::show_toolbar_strip(
-                            ui,
-                            self.instance_num,
-                            &entries,
-                            self.show_inline_stats,
-                        )
+
+                    if self.solo_channel.is_some()
+                        && ui
+                            .add(ui::scope_icons::toolbar_button("Exit solo"))
+                            .clicked()
                     {
-                        toolbar_legend_action = Some(action);
+                        self.solo_channel = None;
+                    }
+
+                    // Inline channel chips:
+                    // - Single-channel comparison scopes rely on the right-aligned colored R/C/Δ
+                    //   readout instead of repeating `signal (Lap X)` pills on every strip.
+                    // - Multi-channel comparison scopes deduplicate to 1 compact chip per channel.
+                    if !self.show_legend {
+                        let toolbar_entries: Option<Vec<ui::scope_legend::Entry>> =
+                            if is_comparison {
+                                if self.channels.len() <= 1 {
+                                    Some(Vec::new())
+                                } else {
+                                    let mut seen = std::collections::BTreeSet::new();
+                                    let deduped = entries
+                                        .iter()
+                                        .filter(|e| seen.insert(e.channel_index))
+                                        .map(|e| {
+                                            let mut compact = e.clone();
+                                            if let Some(ch) = self.channels.get(e.channel_index) {
+                                                compact.label =
+                                                    ui::scope_legend::short_label(ch).to_owned();
+                                            }
+                                            compact
+                                        })
+                                        .collect();
+                                    Some(deduped)
+                                }
+                            } else {
+                                None
+                            };
+                        let chip_slice = toolbar_entries.as_deref().unwrap_or(&entries);
+                        if !chip_slice.is_empty()
+                            && let Some(action) = ui::scope_legend::show_toolbar_strip(
+                                ui,
+                                self.instance_num,
+                                chip_slice,
+                                self.show_inline_stats,
+                            )
+                        {
+                            toolbar_legend_action = Some(action);
+                        }
+                    }
+
+                    // Right-aligned dynamic readout & corner-zoom badge (width changes never shift left controls)
+                    if is_comparison {
+                        ui.with_layout(
+                            eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                            |ui| {
+                                if let Some((d0, d1)) = view.comparison_distance_window_m()
+                                    && self.x_axis_mode == ScopeXAxisMode::TrackDistance
+                                    && ui
+                                        .add(ui::scope_icons::toolbar_button(&format!(
+                                            "{d0:.0}-{d1:.0}m ×"
+                                        )))
+                                        .on_hover_text(
+                                            "Reset corner distance zoom to full lap (or double-click plot)",
+                                        )
+                                        .clicked()
+                                {
+                                    view.request_comparison_distance_window(None);
+                                }
+                                if self.channels.len() == 1 && entries.len() >= 2 {
+                                    let ch = &self.channels[0];
+                                    if is_lap_delta_signal(&ch.signal_id) {
+                                        if let Some(val_str) = entries[1].value.as_deref() {
+                                            let num = val_str
+                                                .split_whitespace()
+                                                .next()
+                                                .and_then(|s| s.parse::<f64>().ok());
+                                            let delta_col = if num.is_some_and(|v| v > 0.005) {
+                                                eframe::egui::Color32::from_rgb(239, 68, 68)
+                                            } else if num.is_some_and(|v| v < -0.005) {
+                                                eframe::egui::Color32::from_rgb(34, 197, 94)
+                                            } else {
+                                                ui.visuals().weak_text_color()
+                                            };
+                                            ui.label(
+                                                eframe::egui::RichText::new(format!(
+                                                    "Δ {val_str}"
+                                                ))
+                                                .monospace()
+                                                .strong()
+                                                .size(10.5)
+                                                .color(delta_col),
+                                            );
+                                        }
+                                    } else {
+                                        let ref_v = entries[0].value.as_deref().unwrap_or("--");
+                                        let cmp_v = entries[1].value.as_deref().unwrap_or("--");
+                                        if let (Some(r_num), Some(c_num)) = (
+                                            ref_v
+                                                .split_whitespace()
+                                                .next()
+                                                .and_then(|s| s.parse::<f64>().ok()),
+                                            cmp_v
+                                                .split_whitespace()
+                                                .next()
+                                                .and_then(|s| s.parse::<f64>().ok()),
+                                        ) {
+                                            let diff = c_num - r_num;
+                                            ui.label(
+                                                eframe::egui::RichText::new(format!(
+                                                    "Δ {diff:+.2}"
+                                                ))
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(ui.visuals().weak_text_color()),
+                                            );
+                                        }
+                                        ui.label(
+                                            eframe::egui::RichText::new(format!("C {cmp_v}"))
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(entries[1].color),
+                                        );
+                                        ui.label(
+                                            eframe::egui::RichText::new(format!("R {ref_v}"))
+                                                .monospace()
+                                                .size(10.5)
+                                                .color(entries[0].color),
+                                        );
+                                    }
+                                }
+                            },
+                        );
                     }
                 });
             });

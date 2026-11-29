@@ -277,8 +277,10 @@ impl Scope {
                 };
                 let label = if is_comparison {
                     format!(
-                        "{unique_label} ({})",
-                        comparison[index % traces_per_channel].name
+                        "{unique_label} · {}",
+                        crate::workspace::compact_lap_name(
+                            &comparison[index % traces_per_channel].name
+                        )
                     )
                 } else if channel.is_derived {
                     format!("ƒ {unique_label}")

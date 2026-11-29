@@ -16,6 +16,28 @@ pub fn lap_compare_color(slot_index: usize) -> eframe::egui::Color32 {
     LAP_COMPARE_PALETTE[slot_index % LAP_COMPARE_PALETTE.len()]
 }
 
+/// Strip a trailing duration suffix like `" (29.88s)"` from auto-detected lap names so compact
+/// headers, pills, legends, and table rows do not repeat the lap time twice.
+///
+/// Non-duration parenthetical notes (e.g. `"Endurance Attempt (Couple Laps)"`) are preserved.
+pub fn compact_lap_name(name: &str) -> &str {
+    let trimmed = name.trim();
+    if let Some(open) = trimmed.rfind(" (")
+        && let Some(inner) = trimmed[open + 2..].strip_suffix(')')
+        && let Some(num) = inner.strip_suffix('s')
+        && !num.is_empty()
+        && num.parse::<f64>().is_ok()
+    {
+        return trimmed[..open].trim_end();
+    }
+    trimmed
+}
+
+/// Short signal name for compact headers (`"vd.speed_mps"` -> `"speed_mps"`).
+pub fn short_signal_name(signal_id: &str) -> &str {
+    signal_id.rsplit('.').next().unwrap_or(signal_id)
+}
+
 fn short_preset_tab_name<'a>(preset_id: &str, full_name: &'a str) -> &'a str {
     match preset_id {
         "vd_handling_suspension" => "VEHICLE DYNAMICS",

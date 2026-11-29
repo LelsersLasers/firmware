@@ -541,175 +541,194 @@ impl GpsPlot {
             "No GPS fix in active window".to_owned()
         };
 
-        // Single compact header strip: Color pill + min/max gradient + Recenter + `…` menu
+        // Single fixed-height non-wrapping header strip: fixed left controls + right-aligned color key
         let mut clear_color = false;
         let mut set_gate_at_playhead = false;
         let mut clear_gate = false;
         let mut detect_laps_clicked = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
+        ui.allocate_ui_with_layout(
+            eframe::egui::vec2(ui.available_width(), 22.0),
+            eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
 
-            let (color_badge, color_tip) = if let Some((sig_id, unit)) = &mut self.overlay_signal {
-                let resolved = view.resolve_signal_unit(sig_id);
-                if !resolved.is_empty() {
-                    *unit = resolved;
-                }
-                let u_str = if unit.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {unit}")
-                };
-                let val_str = cursor_overlay_val
-                    .map(|v| format!(" = {v:.1}{u_str}"))
-                    .unwrap_or_else(|| u_str.clone());
-                (
-                    format!("Color: {sig_id}{val_str}"),
-                    format!("Trajectory Color Signal: {sig_id}\n{fix_summary}\nClick to change or drag signal here"),
-                )
-            } else {
-                (
-                    "Color: Solid".to_owned(),
-                    format!("{fix_summary}\nClick to choose a trajectory color signal"),
-                )
-            };
-
-            if ui
-                .selectable_label(
-                    self.show_picker,
-                    eframe::egui::RichText::new(color_badge).size(11.0),
-                )
-                .on_hover_text(color_tip)
-                .clicked()
-            {
-                self.show_picker = !self.show_picker;
-            }
-
-            let showing_by_lap = has_compare_trails && self.color_by_lap;
-            if showing_by_lap {
-                ui.colored_label(
-                    crate::workspace::lap_compare_color(0),
-                    eframe::egui::RichText::new("■ REF").small(),
-                );
-                ui.colored_label(
-                    crate::workspace::lap_compare_color(1),
-                    eframe::egui::RichText::new("■ CMP").small(),
-                );
-            } else if let (Some((_, unit)), Some((min_v, max_v))) =
-                (&self.overlay_signal, overlay_min_max)
-            {
-                let u_str = unit.as_str();
-                ui.colored_label(
-                    ui::xy_scatter::scalar_to_color(0.0),
-                    eframe::egui::RichText::new(format!("■ {min_v:.1}{u_str}")).small(),
-                );
-                ui.colored_label(
-                    ui::xy_scatter::scalar_to_color(1.0),
-                    eframe::egui::RichText::new(format!("■ {max_v:.1}{u_str}")).small(),
-                );
-            }
-
-            if has_compare_trails
-                && ui
-                    .selectable_label(
-                        self.color_by_lap,
-                        eframe::egui::RichText::new("By Lap").size(11.0),
+                let (color_badge, color_tip) = if let Some((sig_id, unit)) = &mut self.overlay_signal
+                {
+                    let resolved = view.resolve_signal_unit(sig_id);
+                    if !resolved.is_empty() {
+                        *unit = resolved;
+                    }
+                    let u_str = if unit.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" {unit}")
+                    };
+                    let val_line = cursor_overlay_val
+                        .map(|v| format!("\nCursor: {v:.2}{u_str}"))
+                        .unwrap_or_default();
+                    (
+                        crate::workspace::short_signal_name(sig_id).to_owned(),
+                        format!(
+                            "Trajectory Color: {sig_id}{val_line}\n{fix_summary}\nClick to change or drag signal here"
+                        ),
                     )
-                    .on_hover_text("Color each compared lap's racing line by its lap color vs signal gradient")
-                    .clicked()
-            {
-                self.color_by_lap = !self.color_by_lap;
-            }
+                } else {
+                    (
+                        "Solid".to_owned(),
+                        format!("{fix_summary}\nClick to choose a trajectory color signal"),
+                    )
+                };
 
-            if self.overlay_signal.is_some()
-                && ui
-                    .small_button("×")
-                    .on_hover_text("Clear color gradient channel")
+                if ui
+                    .selectable_label(
+                        self.show_picker,
+                        eframe::egui::RichText::new(color_badge).size(10.5),
+                    )
+                    .on_hover_text(color_tip)
                     .clicked()
-            {
-                clear_color = true;
-            }
+                {
+                    self.show_picker = !self.show_picker;
+                }
 
-            if self.map_memory.detached().is_some()
-                && ui
-                    .small_button("Recenter")
-                    .on_hover_text("Snap map camera back to vehicle position")
+                if ui
+                    .add_enabled(
+                        has_compare_trails,
+                        eframe::egui::Button::selectable(
+                            has_compare_trails && self.color_by_lap,
+                            eframe::egui::RichText::new("By Lap").size(10.5),
+                        ),
+                    )
+                    .on_hover_text(
+                        "Color each compared lap's racing line by its lap color vs signal gradient",
+                    )
                     .clicked()
-            {
-                self.map_memory.follow_my_position();
-            }
+                {
+                    self.color_by_lap = !self.color_by_lap;
+                }
 
-            eframe::egui::containers::menu::MenuButton::new("…")
-                .config(
-                    eframe::egui::containers::menu::MenuConfig::new()
-                        .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
-                    ui.set_min_width(195.0);
-                    let default_title = self.default_title();
-                    ui.label(eframe::egui::RichText::new("Tab Title").weak().small());
-                    ui.horizontal(|ui| {
-                        let resp = ui.add(
-                            eframe::egui::TextEdit::singleline(&mut self.title)
-                                .desired_width(140.0)
-                                .hint_text("Tab title…"),
-                        );
-                        if resp.lost_focus() {
-                            if self.title.trim().is_empty() {
-                                self.title = default_title.clone();
+                if ui
+                    .add_enabled(
+                        self.map_memory.detached().is_some(),
+                        eframe::egui::Button::new("Fit").small(),
+                    )
+                    .on_hover_text("Recenter map camera on vehicle position")
+                    .clicked()
+                {
+                    self.map_memory.follow_my_position();
+                }
+
+                eframe::egui::containers::menu::MenuButton::new("…")
+                    .config(
+                        eframe::egui::containers::menu::MenuConfig::new()
+                            .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        ui.set_min_width(195.0);
+                        let default_title = self.default_title();
+                        ui.label(eframe::egui::RichText::new("Tab Title").weak().small());
+                        ui.horizontal(|ui| {
+                            let resp = ui.add(
+                                eframe::egui::TextEdit::singleline(&mut self.title)
+                                    .desired_width(140.0)
+                                    .hint_text("Tab title…"),
+                            );
+                            if resp.lost_focus() {
+                                if self.title.trim().is_empty() {
+                                    self.title = default_title.clone();
+                                }
+                                if ui.input(|i| i.key_pressed(eframe::egui::Key::Enter)) {
+                                    ui.close();
+                                }
                             }
-                            if ui.input(|i| i.key_pressed(eframe::egui::Key::Enter)) {
-                                ui.close();
+                            if self.title != default_title
+                                && ui
+                                    .small_button("Auto")
+                                    .on_hover_text("Reset to default GPS title")
+                                    .clicked()
+                            {
+                                self.title = default_title;
                             }
-                        }
-                        if self.title != default_title
-                            && ui
-                                .small_button("Auto")
-                                .on_hover_text("Reset to default GPS title")
-                                .clicked()
+                        });
+                        ui.separator();
+                        ui.label(eframe::egui::RichText::new(&fix_summary).monospace().small());
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Outlier Radius:");
+                            ui.add(
+                                eframe::egui::DragValue::new(&mut self.max_distance_meters)
+                                    .range(50.0..=50_000.0)
+                                    .speed(10.0)
+                                    .suffix(" m"),
+                            );
+                        });
+                        if self.overlay_signal.is_some()
+                            && ui.button("Clear Trajectory Color").clicked()
                         {
-                            self.title = default_title;
+                            clear_color = true;
+                            ui.close();
+                        }
+                        ui.separator();
+                        ui.label(
+                            eframe::egui::RichText::new("GPS Lap Detection")
+                                .weak()
+                                .small(),
+                        );
+                        if ui
+                            .button("Set S/F Gate at Playhead")
+                            .on_hover_text("Place a 30m Start/Finish timing line perpendicular to car heading at the playhead")
+                            .clicked()
+                        {
+                            set_gate_at_playhead = true;
+                            ui.close();
+                        }
+                        if ui
+                            .button("Detect Laps in Window")
+                            .on_hover_text("Detect closed-loop laps using the S/F gate (or auto-infer a gate) and add lap annotations")
+                            .clicked()
+                        {
+                            detect_laps_clicked = true;
+                            ui.close();
+                        }
+                        if self.start_finish_gate.is_some() && ui.button("Clear S/F Gate").clicked()
+                        {
+                            clear_gate = true;
+                            ui.close();
                         }
                     });
-                ui.separator();
-                ui.label(eframe::egui::RichText::new(&fix_summary).monospace().small());
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("Outlier Radius:");
-                    ui.add(
-                        eframe::egui::DragValue::new(&mut self.max_distance_meters)
-                            .range(50.0..=50_000.0)
-                            .speed(10.0)
-                            .suffix(" m"),
-                    );
-                });
-                if self.overlay_signal.is_some() && ui.button("Clear Trajectory Color").clicked() {
-                    clear_color = true;
-                    ui.close();
-                }
-                ui.separator();
-                ui.label(eframe::egui::RichText::new("GPS Lap Detection").weak().small());
-                if ui
-                    .button("Set S/F Gate at Playhead")
-                    .on_hover_text("Place a 30m Start/Finish timing line perpendicular to car heading at the playhead")
-                    .clicked()
-                {
-                    set_gate_at_playhead = true;
-                    ui.close();
-                }
-                if ui
-                    .button("Detect Laps in Window")
-                    .on_hover_text("Detect closed-loop laps using the S/F gate (or auto-infer a gate) and add lap annotations")
-                    .clicked()
-                {
-                    detect_laps_clicked = true;
-                    ui.close();
-                }
-                if self.start_finish_gate.is_some() && ui.button("Clear S/F Gate").clicked() {
-                    clear_gate = true;
-                    ui.close();
-                }
-            });
-        });
+
+                // Right-aligned color scale / lap key so width changes never move left buttons
+                let showing_by_lap = has_compare_trails && self.color_by_lap;
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        if showing_by_lap {
+                            ui.colored_label(
+                                crate::workspace::lap_compare_color(1),
+                                eframe::egui::RichText::new("■ CMP").small(),
+                            );
+                            ui.colored_label(
+                                crate::workspace::lap_compare_color(0),
+                                eframe::egui::RichText::new("■ REF").small(),
+                            );
+                        } else if let (Some((_, unit)), Some((min_v, max_v))) =
+                            (&self.overlay_signal, overlay_min_max)
+                        {
+                            let u_str = unit.as_str();
+                            ui.colored_label(
+                                ui::xy_scatter::scalar_to_color(1.0),
+                                eframe::egui::RichText::new(format!("■ {max_v:.1}{u_str}")).small(),
+                            );
+                            ui.colored_label(
+                                ui::xy_scatter::scalar_to_color(0.0),
+                                eframe::egui::RichText::new(format!("■ {min_v:.1}{u_str}")).small(),
+                            );
+                        }
+                    },
+                );
+            },
+        );
 
         if clear_color {
             self.overlay_signal = None;

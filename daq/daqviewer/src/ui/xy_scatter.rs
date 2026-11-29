@@ -516,7 +516,14 @@ impl XYScatter {
                 return egui_tiles::UiResponse::None;
             };
 
-            let (z_p, z_t) = if let Some(z_sig) = &self.z_color_signal {
+            let comparing_by_run = self.color_by_run && comparison_annotations.len() >= 2;
+            let (z_p, z_t) = if comparing_by_run {
+                (
+                    "Z: By Lap".to_owned(),
+                    "Coloring by compared lap (click to pick a Z gradient signal or toggle in …)"
+                        .to_owned(),
+                )
+            } else if let Some(z_sig) = &self.z_color_signal {
                 let z_u = if cached.z_unit.is_empty() {
                     String::new()
                 } else {
@@ -527,7 +534,7 @@ impl XYScatter {
                     .map(|(lo, hi)| format!("\nRange: {lo:.2}{z_u} .. {hi:.2}{z_u}"))
                     .unwrap_or_default();
                 (
-                    format!("Z: {z_sig}"),
+                    format!("Z: {}", crate::workspace::short_signal_name(z_sig)),
                     format!("Color (Z): {z_sig}{range_str}\nClick to change or drag signal here"),
                 )
             } else {
@@ -549,8 +556,8 @@ impl XYScatter {
             };
 
             (
-                format!("X: {}", self.x_signal),
-                format!("Y: {}", self.y_signal),
+                format!("X: {}", crate::workspace::short_signal_name(&self.x_signal)),
+                format!("Y: {}", crate::workspace::short_signal_name(&self.y_signal)),
                 z_p,
                 format!(
                     "X Axis: {}\nClick to change or drag signal here",
@@ -566,76 +573,70 @@ impl XYScatter {
             )
         };
 
-        ui.horizontal_wrapped(|ui| {
-            ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
+        ui.allocate_ui_with_layout(
+            eframe::egui::vec2(ui.available_width(), 22.0),
+            eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.style_mut().wrap_mode = Some(eframe::egui::TextWrapMode::Extend);
 
-            for (slot, pill_text, tip_text) in [
-                (ScatterAxisSlot::X, x_pill.as_str(), x_tip.as_str()),
-                (ScatterAxisSlot::Y, y_pill.as_str(), y_tip.as_str()),
-                (ScatterAxisSlot::ZColor, z_pill.as_str(), z_tip.as_str()),
-            ] {
-                let is_picking = self.picker_slot == Some(slot);
-                let is_drop = self.active_drop_slot == slot;
-                let badge = format!("{}{}", if is_drop { "▶ " } else { "" }, pill_text);
-                if ui
-                    .selectable_label(
-                        is_picking || is_drop,
-                        eframe::egui::RichText::new(badge).size(11.0),
-                    )
-                    .on_hover_text(tip_text)
-                    .clicked()
-                {
-                    self.active_drop_slot = slot;
-                    self.picker_slot = if is_picking { None } else { Some(slot) };
+                for (slot, pill_text, tip_text) in [
+                    (ScatterAxisSlot::X, x_pill.as_str(), x_tip.as_str()),
+                    (ScatterAxisSlot::Y, y_pill.as_str(), y_tip.as_str()),
+                    (ScatterAxisSlot::ZColor, z_pill.as_str(), z_tip.as_str()),
+                ] {
+                    let is_picking = self.picker_slot == Some(slot);
+                    let is_drop = self.active_drop_slot == slot;
+                    if ui
+                        .selectable_label(
+                            is_picking || is_drop,
+                            eframe::egui::RichText::new(pill_text).size(10.5),
+                        )
+                        .on_hover_text(tip_text)
+                        .clicked()
+                    {
+                        self.active_drop_slot = slot;
+                        self.picker_slot = if is_picking { None } else { Some(slot) };
+                    }
                 }
-            }
 
-            if self.z_color_signal.is_some()
-                && ui
-                    .small_button("×")
-                    .on_hover_text("Clear color gradient channel")
-                    .clicked()
-            {
-                clear_z = true;
-            }
-
-            eframe::egui::containers::menu::MenuButton::new("…")
-                .config(
-                    eframe::egui::containers::menu::MenuConfig::new()
-                        .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside),
-                )
-                .ui(ui, |ui| {
-                    ui.set_min_width(195.0);
-                    ui.label(eframe::egui::RichText::new("Tab Title").weak().small());
-                    ui.horizontal(|ui| {
-                        let resp = ui.add(
-                            eframe::egui::TextEdit::singleline(&mut self.title)
-                                .desired_width(140.0)
-                                .hint_text("Tab title…"),
-                        );
-                        if resp.changed() {
-                            self.custom_title = !self.title.trim().is_empty();
-                        }
-                        if resp.lost_focus() {
-                            if self.title.trim().is_empty() {
+                eframe::egui::containers::menu::MenuButton::new("…")
+                    .config(
+                        eframe::egui::containers::menu::MenuConfig::new()
+                            .close_behavior(eframe::egui::PopupCloseBehavior::CloseOnClickOutside),
+                    )
+                    .ui(ui, |ui| {
+                        ui.set_min_width(195.0);
+                        ui.label(eframe::egui::RichText::new("Tab Title").weak().small());
+                        ui.horizontal(|ui| {
+                            let resp = ui.add(
+                                eframe::egui::TextEdit::singleline(&mut self.title)
+                                    .desired_width(140.0)
+                                    .hint_text("Tab title…"),
+                            );
+                            if resp.changed() {
+                                self.custom_title = !self.title.trim().is_empty();
+                            }
+                            if resp.lost_focus() {
+                                if self.title.trim().is_empty() {
+                                    self.custom_title = false;
+                                    self.refresh_title();
+                                }
+                                if ui.input(|i| i.key_pressed(eframe::egui::Key::Enter)) {
+                                    ui.close();
+                                }
+                            }
+                            if self.custom_title
+                                && ui
+                                    .small_button("Auto")
+                                    .on_hover_text("Reset to automatic XY title")
+                                    .clicked()
+                            {
                                 self.custom_title = false;
                                 self.refresh_title();
                             }
-                            if ui.input(|i| i.key_pressed(eframe::egui::Key::Enter)) {
-                                ui.close();
-                            }
-                        }
-                        if self.custom_title
-                            && ui
-                                .small_button("Auto")
-                                .on_hover_text("Reset to automatic XY title")
-                                .clicked()
-                        {
-                            self.custom_title = false;
-                            self.refresh_title();
-                        }
-                    });
-                    ui.separator();
+                        });
+                        ui.separator();
                     ui.label(
                         eframe::egui::RichText::new("Scatter Presets")
                             .weak()
@@ -1427,8 +1428,8 @@ impl XYScatter {
                 let font = eframe::egui::FontId::monospace(10.0);
                 let mut galleys = Vec::with_capacity(cached.run_legend.len());
                 let mut max_w = 0.0_f32;
-                for (name, color, count) in &cached.run_legend {
-                    let text = format!("{name} (n={count})");
+                for (name, color, _count) in &cached.run_legend {
+                    let text = crate::workspace::compact_lap_name(name).to_owned();
                     let g = painter.layout_no_wrap(text, font.clone(), *color);
                     max_w = max_w.max(g.size().x);
                     galleys.push((*color, g));
