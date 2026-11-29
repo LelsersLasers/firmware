@@ -110,7 +110,7 @@ impl GpsPlot {
             tiles: None,
             map_memory: walkers::MapMemory::default(),
             overlay_signal: Some(("gps_speed_heading.gps_speed".to_owned(), "m/s".to_owned())),
-            color_by_lap: true,
+            color_by_lap: false,
             max_distance_meters: DEFAULT_MAX_DISTANCE_METERS,
             start_finish_gate: None,
             show_picker: false,
@@ -232,12 +232,6 @@ impl GpsPlot {
             return egui_tiles::UiResponse::None;
         }
 
-        let start_ms = view.timeline.start_utc_ms();
-        let end_ms = view.timeline.end_utc_ms();
-        let window_ms = end_ms.saturating_sub(start_ms);
-        let res = gps_resolution_for_span(window_ms);
-        let staleness_ms = view.router.formula_engine().max_staleness_ms().max(1_000);
-
         let comparison_annotations: Vec<daqcore::storage::Annotation> =
             if view.timeline.is_comparison_mode() {
                 let selected_ids = view.timeline.selected_annotation_ids();
@@ -249,6 +243,17 @@ impl GpsPlot {
             } else {
                 Vec::new()
             };
+        let (start_ms, end_ms) = if comparison_annotations.len() >= 2
+            && let Some(ref_end) = comparison_annotations[0].end_utc_ms
+            && ref_end > comparison_annotations[0].start_utc_ms
+        {
+            (comparison_annotations[0].start_utc_ms, ref_end)
+        } else {
+            (view.timeline.start_utc_ms(), view.timeline.end_utc_ms())
+        };
+        let window_ms = end_ms.saturating_sub(start_ms);
+        let res = gps_resolution_for_span(window_ms);
+        let staleness_ms = view.router.formula_engine().max_staleness_ms().max(1_000);
         let comparison_keys: Vec<(i64, i64, String)> = comparison_annotations
             .iter()
             .map(|a| {
@@ -272,8 +277,10 @@ impl GpsPlot {
         };
 
         if self.cached_data.as_ref().is_none_or(|c| c.key != cache_key) {
-            let lat_series = view.query_signal("gps_coordinates.latitude", res);
-            let lon_series = view.query_signal("gps_coordinates.longitude", res);
+            let lat_series =
+                view.query_signal_range("gps_coordinates.latitude", start_ms..=end_ms, res);
+            let lon_series =
+                view.query_signal_range("gps_coordinates.longitude", start_ms..=end_ms, res);
             let gps_points = filter_and_align_gps_points(
                 &lat_series,
                 &lon_series,
@@ -282,7 +289,7 @@ impl GpsPlot {
             );
 
             let overlay_samples: Vec<(i64, f64)> = if let Some((sig_id, _)) = &self.overlay_signal {
-                match view.query_signal(sig_id, res) {
+                match view.query_signal_range(sig_id, start_ms..=end_ms, res) {
                     daqcore::router::SignalSeries::Exact {
                         timestamps_ms,
                         values,
@@ -577,7 +584,19 @@ impl GpsPlot {
                 self.show_picker = !self.show_picker;
             }
 
-            if let (Some((_, unit)), Some((min_v, max_v))) = (&self.overlay_signal, overlay_min_max) {
+            let showing_by_lap = has_compare_trails && self.color_by_lap;
+            if showing_by_lap {
+                ui.colored_label(
+                    crate::workspace::lap_compare_color(0),
+                    eframe::egui::RichText::new("■ REF").small(),
+                );
+                ui.colored_label(
+                    crate::workspace::lap_compare_color(1),
+                    eframe::egui::RichText::new("■ CMP").small(),
+                );
+            } else if let (Some((_, unit)), Some((min_v, max_v))) =
+                (&self.overlay_signal, overlay_min_max)
+            {
                 let u_str = unit.as_str();
                 ui.colored_label(
                     ui::xy_scatter::scalar_to_color(0.0),
