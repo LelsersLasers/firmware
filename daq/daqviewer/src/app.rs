@@ -223,6 +223,7 @@ pub struct ViewerState {
     pub bus_load_samples: Vec<workspace_view::BusLoadSample>,
     pub hover_utc_ms: Option<i64>,
     pub hover_distance_m: Option<f64>,
+    pub comparison_distance_window_m: Option<(f64, f64)>,
     pub diagnostic: Option<String>,
     pub log_folder: Option<path::PathBuf>,
     pub cloud_url: String,
@@ -270,6 +271,7 @@ impl ViewerState {
             bus_load_samples: Vec::new(),
             hover_utc_ms: None,
             hover_distance_m: None,
+            comparison_distance_window_m: None,
             diagnostic: None,
             log_folder,
             cloud_url,
@@ -387,6 +389,9 @@ impl ViewerState {
                             "Failed to apply workspace preset '{preset_id}': {err}"
                         ));
                     } else {
+                        if preset_id == "driver_lap_analysis" {
+                            self.is_sidebar_open = false;
+                        }
                         self.active_workspace_tab = Some(preset_id);
                         platform.on_workspace_changed(self);
                     }
@@ -721,7 +726,102 @@ impl ViewerState {
                     }
                 }
             }
+            action::AppAction::SetReferenceAnnotation {
+                annotation_id,
+                start_utc_ms,
+                end_utc_ms,
+            } => {
+                self.comparison_distance_window_m = None;
+                let tl = self.router.timeline_mut();
+                tl.set_reference_annotation(annotation_id, start_utc_ms, end_utc_ms);
+                if let Some(end) = end_utc_ms
+                    && end > start_utc_ms
+                {
+                    let mid_ms = start_utc_ms + (end - start_utc_ms) * 35 / 100;
+                    tl.set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
+                }
+            }
+            action::AppAction::SetPrimaryOverlayAnnotation {
+                annotation_id,
+                start_utc_ms,
+                end_utc_ms,
+            } => {
+                let was_empty = self.router.timeline().selected_annotation_ids().is_empty();
+                let tl = self.router.timeline_mut();
+                tl.set_primary_overlay_annotation(annotation_id, start_utc_ms, end_utc_ms);
+                if was_empty
+                    && let Some(end) = end_utc_ms
+                    && end > start_utc_ms
+                {
+                    let mid_ms = start_utc_ms + (end - start_utc_ms) * 35 / 100;
+                    tl.set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
+                }
+            }
+            action::AppAction::SwapComparisonReference => {
+                self.comparison_distance_window_m = None;
+                if let Some(new_ref_id) = self.router.timeline_mut().swap_reference_and_overlay()
+                    && let Ok(all_anns) = self.router.all_annotations_cached()
+                    && let Some(primary) = all_anns.iter().find(|a| a.id == new_ref_id)
+                    && let Some(p_end) = primary.end_utc_ms
+                    && p_end > primary.start_utc_ms
+                {
+                    let p_start = primary.start_utc_ms;
+                    let mid_ms = p_start + (p_end - p_start) * 35 / 100;
+                    let tl = self.router.timeline_mut();
+                    tl.snap_to_range_ms(p_start, p_end);
+                    tl.set_setpoint(daqcore::time::Time::from_unix_millis(mid_ms));
+                }
+            }
+            action::AppAction::StepComparisonOverlay { direction } => {
+                let selected: Vec<String> =
+                    self.router.timeline().selected_annotation_ids().to_vec();
+                if selected.is_empty() {
+                    return;
+                }
+                let active_day = self
+                    .router
+                    .timeline()
+                    .active_track_day_id()
+                    .map(str::to_owned);
+                let Ok(all_anns) = self.router.all_annotations_cached() else {
+                    return;
+                };
+                let ref_ann = all_anns.iter().find(|a| a.id == selected[0]);
+                let target_cat = ref_ann.map(|a| a.category.as_str()).unwrap_or("lap");
+                let mut peers: Vec<&daqcore::storage::Annotation> = all_anns
+                    .iter()
+                    .filter(|a| {
+                        active_day.as_deref().is_none_or(|d| a.track_day_id == d)
+                            && a.category.eq_ignore_ascii_case(target_cat)
+                            && a.end_utc_ms.is_some_and(|e| e > a.start_utc_ms)
+                    })
+                    .collect();
+                peers.sort_by_key(|a| a.start_utc_ms);
+                if peers.len() < 2 {
+                    return;
+                }
+                let cur_id = selected.get(1).unwrap_or(&selected[0]);
+                let cur_idx = peers.iter().position(|a| &a.id == cur_id).unwrap_or(0);
+                let step = if direction >= 0 { 1isize } else { -1isize };
+                let n = peers.len() as isize;
+                for offset in 1..peers.len() as isize {
+                    let cand_idx = ((cur_idx as isize + step * offset).rem_euclid(n)) as usize;
+                    let cand = peers[cand_idx];
+                    if cand.id != selected[0] {
+                        self.router.timeline_mut().set_primary_overlay_annotation(
+                            cand.id.clone(),
+                            cand.start_utc_ms,
+                            cand.end_utc_ms,
+                        );
+                        break;
+                    }
+                }
+            }
+            action::AppAction::SetComparisonDistanceWindow(window) => {
+                self.comparison_distance_window_m = window;
+            }
             action::AppAction::ClearComparisonSelection => {
+                self.comparison_distance_window_m = None;
                 self.router.timeline_mut().clear_selected_annotations();
             }
             action::AppAction::Undo => {

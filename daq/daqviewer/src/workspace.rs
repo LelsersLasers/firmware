@@ -1,5 +1,21 @@
 use crate::{action, app, ui, widget_constructor, widgets, workspace_view};
 
+/// Unified MoTeC-style Lap Comparison color palette shared across Active Data Sources pills,
+/// Laps table indicators, single-channel Distance Scopes, GPS Track multi-lap lines, and
+/// `color_by_run` XY Scatter plots.
+pub const LAP_COMPARE_PALETTE: [eframe::egui::Color32; 6] = [
+    eframe::egui::Color32::from_rgb(56, 189, 248), // REF  — Sky Blue
+    eframe::egui::Color32::from_rgb(251, 146, 60), // CMP1 — Vivid Orange
+    eframe::egui::Color32::from_rgb(52, 211, 153), // CMP2 — Emerald
+    eframe::egui::Color32::from_rgb(192, 132, 252), // CMP3 — Violet
+    eframe::egui::Color32::from_rgb(251, 113, 133), // CMP4 — Rose
+    eframe::egui::Color32::from_rgb(250, 204, 21), // CMP5 — Amber
+];
+
+pub fn lap_compare_color(slot_index: usize) -> eframe::egui::Color32 {
+    LAP_COMPARE_PALETTE[slot_index % LAP_COMPARE_PALETTE.len()]
+}
+
 fn short_preset_tab_name<'a>(preset_id: &str, full_name: &'a str) -> &'a str {
     match preset_id {
         "vd_handling_suspension" => "VEHICLE DYNAMICS",
@@ -355,10 +371,11 @@ pub fn show(
         app.bus_load_samples.drain(..excess);
     }
     let selection_pending = app.selection_pending();
-    let view = workspace_view::WorkspaceDataView::with_hover(
+    let view = workspace_view::WorkspaceDataView::with_hover_and_distance_window(
         &app.router,
         app.hover_utc_ms,
         app.hover_distance_m,
+        app.comparison_distance_window_m,
     );
     let theme = ui::theme::get_theme(ctx);
     let central_frame = eframe::egui::Frame::central_panel(&ctx.style())
@@ -438,6 +455,7 @@ pub fn show(
     let hover_touched = view.hover_touched();
     let next_hover_ms = view.hover_utc_ms();
     let next_hover_dist = view.hover_distance_m();
+    let requested_comparison_dist_win = view.requested_comparison_distance_window();
     let requested_setpoint_ms = view.requested_setpoint_utc_ms();
     let requested_zoom = view.requested_zoom();
     let requested_zoom_range_ms = view.requested_zoom_range_ms();
@@ -455,6 +473,12 @@ pub fn show(
     } else {
         app.hover_utc_ms = None;
         app.hover_distance_m = None;
+    }
+    if let Some(next_dist_win) = requested_comparison_dist_win {
+        app.comparison_distance_window_m = next_dist_win;
+    }
+    if !app.router.timeline().is_comparison_mode() {
+        app.comparison_distance_window_m = None;
     }
     let mut timeline_changed = false;
     if requested_pause {

@@ -61,6 +61,21 @@ pub enum AppAction {
         end_utc_ms: Option<i64>,
         toggle_compare: bool,
     },
+    SetReferenceAnnotation {
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+    },
+    SetPrimaryOverlayAnnotation {
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+    },
+    SwapComparisonReference,
+    StepComparisonOverlay {
+        direction: i32,
+    },
+    SetComparisonDistanceWindow(Option<(f64, f64)>),
     ClearComparisonSelection,
     Undo,
     Redo,

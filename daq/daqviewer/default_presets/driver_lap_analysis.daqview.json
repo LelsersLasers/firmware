@@ -1,9 +1,8 @@
 {
-  "id": "driver_lap_analysis",
   "schema_version": 1,
-  "name": "Driver & Lap Analysis — Deltas, Distance Traces & Track Map",
-  "description": "MoTeC-style driver coaching and lap comparison workspace: full-height distance-aligned Time & Energy Deltas, Speed/Pedals, and Steering/G traces alongside a tall individual Lap Selector & KPI Summary table and tabbed GPS Track / G-G comparison views.",
-  "custom_formulas": [],
+  "id": "driver_lap_analysis",
+  "name": "Driver & Lap Analysis",
+  "description": "MoTeC-style lap comparison: Time Variance, Speed, Pedals, and Steering vs Distance alongside 1-click Lap Data Sourcing, multi-lap GPS Track, and G-G Diagram",
   "layout": {
     "type": "linear",
     "dir": "horizontal",
@@ -12,53 +11,86 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.24, 0.38, 0.38],
+        "shares": [0.20, 0.30, 0.25, 0.25],
         "children": [
           {
-            "type": "pane",
-            "widget": "scope",
-            "title": "Lap Time & Energy Delta vs Distance",
-            "x_mode": "track_distance",
-            "speed_signal_id": "vd.speed_mps",
-            "plot": {
-              "reference_lines": [
-                {
-                  "value": 0.0,
-                  "label": "Reference Lap (0.0)",
-                  "color_rgb": [148, 163, 184],
-                  "unit": "s"
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Time Delta (Variance) vs Distance",
+                "x_mode": "track_distance",
+                "speed_signal_id": "vd.speed_mps",
+                "channels": [
+                  { "signal_id": "lap.time_delta_s", "color_rgb": [56, 189, 248] }
+                ],
+                "plot": {
+                  "reference_lines": [
+                    { "value": 0.0, "label": "REF (0.0s)", "color_rgb": [148, 163, 184], "unit": "s" }
+                  ]
                 }
-              ]
-            },
-            "channels": [
-              { "signal_id": "lap.time_delta_s" },
-              { "signal_id": "lap.energy_delta_wh" }
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Energy & Velocity Delta vs Distance",
+                "x_mode": "track_distance",
+                "speed_signal_id": "vd.speed_mps",
+                "channels": [
+                  { "signal_id": "lap.energy_delta_wh", "color_rgb": [251, 146, 60] },
+                  { "signal_id": "lap.vel_delta_mps", "color_rgb": [52, 211, 153] }
+                ]
+              }
             ]
           },
           {
             "type": "pane",
             "widget": "scope",
-            "title": "Speed & Pedals vs Distance",
+            "title": "Speed vs Distance",
             "x_mode": "track_distance",
             "speed_signal_id": "vd.speed_mps",
             "channels": [
-              { "signal_id": "vd.speed_mps" },
-              { "signal_id": "pedals.throttle" },
-              { "signal_id": "pedals.brake" }
+              { "signal_id": "vd.speed_mps", "color_rgb": [56, 189, 248] }
             ]
           },
           {
             "type": "pane",
             "widget": "scope",
-            "title": "Steering, Combined G & Coast/Overlap vs Distance",
+            "title": "Throttle & Brake vs Distance",
             "x_mode": "track_distance",
             "speed_signal_id": "vd.speed_mps",
             "channels": [
-              { "signal_id": "LWS_Standard.LWS_ANGLE" },
-              { "signal_id": "vd.steering_rate_dps" },
-              { "signal_id": "vd.total_accel_g" },
-              { "signal_id": "driver.coasting_flag" },
-              { "signal_id": "driver.pedal_overlap_flag" }
+              { "signal_id": "pedals.throttle", "color_rgb": [52, 211, 153] },
+              { "signal_id": "pedals.brake", "color_rgb": [239, 68, 68] }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Steering Angle vs Distance",
+                "x_mode": "track_distance",
+                "speed_signal_id": "vd.speed_mps",
+                "channels": [
+                  { "signal_id": "LWS_Standard.LWS_ANGLE", "color_rgb": [56, 189, 248] }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Combined G & Steering Rate vs Distance",
+                "x_mode": "track_distance",
+                "speed_signal_id": "vd.speed_mps",
+                "channels": [
+                  { "signal_id": "vd.total_accel_g", "color_rgb": [100, 230, 140] },
+                  { "signal_id": "vd.steering_rate_dps", "color_rgb": [255, 160, 60] }
+                ]
+              }
             ]
           }
         ]
@@ -66,12 +98,12 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.52, 0.48],
+        "shares": [0.50, 0.50],
         "children": [
           {
             "type": "pane",
             "widget": "lap_summary",
-            "title": "Lap & Stint KPI Summary",
+            "title": "Laps & Data Sources",
             "filter_mode": "laps_only"
           },
           {

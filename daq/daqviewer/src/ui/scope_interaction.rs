@@ -62,6 +62,7 @@ pub(super) fn handle(
     to_ms: &impl Fn(f64) -> Option<i64>,
     to_x: &impl Fn(i64) -> Option<f64>,
     max_x: f64,
+    distance_compare_window: Option<(f64, f64)>,
     blocked: bool,
 ) {
     let frame = *plot.transform().frame();
@@ -202,7 +203,17 @@ pub(super) fn handle(
                 }
                 if right_released && (pointer.x - origin.x).abs() >= 5.0 {
                     measurements.selection = None;
-                    view.request_range_ms(*start, *end);
+                    if distance_compare_window.is_some() {
+                        if let (Some(a), Some(b)) = (to_x(*start), to_x(*end)) {
+                            let lo = a.min(b).clamp(0.0, max_x);
+                            let hi = a.max(b).clamp(0.0, max_x);
+                            if hi - lo >= 2.0 {
+                                view.request_comparison_distance_window(Some((lo, hi)));
+                            }
+                        }
+                    } else {
+                        view.request_range_ms(*start, *end);
+                    }
                 }
             }
             Gesture::Measure { slot, .. } => {
@@ -212,7 +223,19 @@ pub(super) fn handle(
             }
             Gesture::Pan { previous, .. } => {
                 if mid_down || mid_released {
-                    if let (Some(before), Some(after)) = (time_at(*previous), time_at(pointer)) {
+                    if let Some((cur_lo, cur_hi)) = distance_compare_window {
+                        let before_x = plot.plot_from_screen(*previous).x;
+                        let after_x = plot.plot_from_screen(pointer).x;
+                        let dx = before_x - after_x;
+                        let span = (cur_hi - cur_lo).max(1.0);
+                        let next_lo = (cur_lo + dx).clamp(0.0, (max_x - span).max(0.0));
+                        let next_hi = (next_lo + span).min(max_x);
+                        if span < max_x * 0.99 {
+                            view.request_comparison_distance_window(Some((next_lo, next_hi)));
+                        }
+                    } else if let (Some(before), Some(after)) =
+                        (time_at(*previous), time_at(pointer))
+                    {
                         view.request_pan_delta_ms(before.saturating_sub(after));
                     }
                     *previous = pointer;
@@ -244,16 +267,16 @@ pub(super) fn handle(
             .allow_hover(false),
         );
         let point = plot.plot_from_screen(egui::pos2(frame.center().x, frame.top() + 8.0));
+        let zoom_label = if distance_compare_window.is_some() {
+            format!("Zoom Δd ({:.1} m)", (b - a).abs())
+        } else {
+            format!("Zoom Δt ({:.3} s)", end.abs_diff(*start) as f64 / 1000.0)
+        };
         plot.text(
             egui_plot::Text::new(
                 "",
                 point,
-                egui::RichText::new(format!(
-                    "Zoom Δt ({:.3} s)",
-                    end.abs_diff(*start) as f64 / 1000.0
-                ))
-                .monospace()
-                .size(11.0),
+                egui::RichText::new(zoom_label).monospace().size(11.0),
             )
             .anchor(egui::Align2::CENTER_TOP)
             .color(Color32::LIGHT_BLUE),

@@ -58,6 +58,7 @@ struct GpsCacheKey {
     staleness_ms: i64,
     max_distance_meters_bits: u64,
     overlay_signal: Option<String>,
+    comparison_keys: Vec<(i64, i64, String)>,
     data_revision: u64,
 }
 
@@ -70,6 +71,12 @@ struct BaseTrailPoint {
     gap_before: bool,
 }
 
+#[derive(Clone)]
+struct ComparedLapTrail {
+    color: eframe::egui::Color32,
+    points: Rc<[(walkers::Position, f64, bool)]>, // (pos, distance_m, gap_before)
+}
+
 struct CachedGpsData {
     key: GpsCacheKey,
     gps_points: Vec<(i64, f64, f64)>,
@@ -78,6 +85,7 @@ struct CachedGpsData {
     overlay_samples: Vec<(i64, f64)>,
     overlay_min_max: Option<(f64, f64)>,
     base_trail: Rc<[BaseTrailPoint]>,
+    comparison_trails: Vec<ComparedLapTrail>,
 }
 
 pub struct GpsPlot {
@@ -86,6 +94,7 @@ pub struct GpsPlot {
     tiles: Option<walkers::HttpTiles>,
     map_memory: walkers::MapMemory,
     overlay_signal: Option<(String, String)>,
+    color_by_lap: bool,
     max_distance_meters: f64,
     start_finish_gate: Option<daqcore::analysis::StartFinishGate>,
     show_picker: bool,
@@ -101,6 +110,7 @@ impl GpsPlot {
             tiles: None,
             map_memory: walkers::MapMemory::default(),
             overlay_signal: Some(("gps_speed_heading.gps_speed".to_owned(), "m/s".to_owned())),
+            color_by_lap: false,
             max_distance_meters: DEFAULT_MAX_DISTANCE_METERS,
             start_finish_gate: None,
             show_picker: false,
@@ -222,11 +232,38 @@ impl GpsPlot {
             return egui_tiles::UiResponse::None;
         }
 
-        let start_ms = view.timeline.start_utc_ms();
-        let end_ms = view.timeline.end_utc_ms();
+        let comparison_annotations: Vec<daqcore::storage::Annotation> =
+            if view.timeline.is_comparison_mode() {
+                let selected_ids = view.timeline.selected_annotation_ids();
+                let all_anns = view.router.all_annotations_cached().unwrap_or_default();
+                selected_ids
+                    .iter()
+                    .filter_map(|id| all_anns.iter().find(|ann| &ann.id == id).cloned())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let (start_ms, end_ms) = if comparison_annotations.len() >= 2
+            && let Some(ref_end) = comparison_annotations[0].end_utc_ms
+            && ref_end > comparison_annotations[0].start_utc_ms
+        {
+            (comparison_annotations[0].start_utc_ms, ref_end)
+        } else {
+            (view.timeline.start_utc_ms(), view.timeline.end_utc_ms())
+        };
         let window_ms = end_ms.saturating_sub(start_ms);
         let res = gps_resolution_for_span(window_ms);
         let staleness_ms = view.router.formula_engine().max_staleness_ms().max(1_000);
+        let comparison_keys: Vec<(i64, i64, String)> = comparison_annotations
+            .iter()
+            .map(|a| {
+                (
+                    a.start_utc_ms,
+                    a.end_utc_ms.unwrap_or(a.start_utc_ms + 1_000),
+                    a.id.clone(),
+                )
+            })
+            .collect();
 
         let cache_key = GpsCacheKey {
             start_ms,
@@ -235,12 +272,15 @@ impl GpsPlot {
             staleness_ms,
             max_distance_meters_bits: self.max_distance_meters.to_bits(),
             overlay_signal: self.overlay_signal.as_ref().map(|(id, _)| id.clone()),
+            comparison_keys,
             data_revision: view.data_revision(),
         };
 
         if self.cached_data.as_ref().is_none_or(|c| c.key != cache_key) {
-            let lat_series = view.query_signal("gps_coordinates.latitude", res);
-            let lon_series = view.query_signal("gps_coordinates.longitude", res);
+            let lat_series =
+                view.query_signal_range("gps_coordinates.latitude", start_ms..=end_ms, res);
+            let lon_series =
+                view.query_signal_range("gps_coordinates.longitude", start_ms..=end_ms, res);
             let gps_points = filter_and_align_gps_points(
                 &lat_series,
                 &lon_series,
@@ -249,7 +289,7 @@ impl GpsPlot {
             );
 
             let overlay_samples: Vec<(i64, f64)> = if let Some((sig_id, _)) = &self.overlay_signal {
-                match view.query_signal(sig_id, res) {
+                match view.query_signal_range(sig_id, start_ms..=end_ms, res) {
                     daqcore::router::SignalSeries::Exact {
                         timestamps_ms,
                         values,
@@ -372,6 +412,85 @@ impl GpsPlot {
                 });
             }
 
+            let mut comparison_trails: Vec<ComparedLapTrail> = Vec::new();
+            if comparison_annotations.len() >= 2 {
+                for (lap_idx, ann) in comparison_annotations.iter().enumerate() {
+                    let ann_start = ann.start_utc_ms;
+                    let ann_end = ann
+                        .end_utc_ms
+                        .unwrap_or(ann.start_utc_ms + 30_000)
+                        .max(ann.start_utc_ms + 1_000);
+                    let ann_res = gps_resolution_for_span(ann_end - ann_start);
+                    let c_lat = view.query_signal_range(
+                        "gps_coordinates.latitude",
+                        ann_start..=ann_end,
+                        ann_res,
+                    );
+                    let c_lon = view.query_signal_range(
+                        "gps_coordinates.longitude",
+                        ann_start..=ann_end,
+                        ann_res,
+                    );
+                    let c_pts = filter_and_align_gps_points(
+                        &c_lat,
+                        &c_lon,
+                        staleness_ms,
+                        Some(self.max_distance_meters),
+                    );
+                    if c_pts.is_empty() {
+                        continue;
+                    }
+                    let mut c_spd = view.query_signal_vs_distance(
+                        "vd.speed_mps",
+                        "vd.speed_mps",
+                        ann_start..=ann_end,
+                        ann_res,
+                    );
+                    if c_spd.distances_m.is_empty() {
+                        c_spd = view.query_signal_vs_distance(
+                            "gps_speed_heading.gps_speed",
+                            "gps_speed_heading.gps_speed",
+                            ann_start..=ann_end,
+                            ann_res,
+                        );
+                    }
+                    let c_stride = c_pts.len().div_ceil(MAX_TRAIL_POINTS / 2).max(1);
+                    let mut trail_pts = Vec::with_capacity(c_pts.len() / c_stride + 2);
+                    let mut cum_m = 0.0_f64;
+                    let mut prev_fix: Option<(i64, f64, f64)> = None;
+                    for (i, &(t_ms, lat, lon)) in c_pts.iter().enumerate() {
+                        if i > 0 {
+                            let (_, plat, plon) = c_pts[i - 1];
+                            let step = equirectangular_distance_m(plat, plon, lat, lon);
+                            if step.is_finite() && step <= MAX_CONTIGUOUS_STEP_METERS {
+                                cum_m += step;
+                            }
+                        }
+                        if i % c_stride != 0 && i + 1 != c_pts.len() {
+                            continue;
+                        }
+                        let d_m = interpolate_distance_at_ms_gps(
+                            &c_spd.timestamps_ms,
+                            &c_spd.distances_m,
+                            t_ms,
+                        )
+                        .unwrap_or(cum_m);
+                        let gap_before = prev_fix.is_some_and(|(pt, plat, plon)| {
+                            let dt_ms = t_ms.saturating_sub(pt);
+                            let step_m = equirectangular_distance_m(plat, plon, lat, lon);
+                            dt_ms > MAX_CONTIGUOUS_GAP_MS * (c_stride as i64)
+                                || step_m > MAX_CONTIGUOUS_STEP_METERS * (c_stride as f64)
+                        });
+                        prev_fix = Some((t_ms, lat, lon));
+                        trail_pts.push((walkers::lon_lat(lon, lat), d_m, gap_before));
+                    }
+                    comparison_trails.push(ComparedLapTrail {
+                        color: crate::workspace::lap_compare_color(lap_idx),
+                        points: Rc::from(trail_pts),
+                    });
+                }
+            }
+
             self.cached_data = Some(CachedGpsData {
                 key: cache_key,
                 gps_points,
@@ -380,6 +499,7 @@ impl GpsPlot {
                 overlay_samples,
                 overlay_min_max,
                 base_trail: Rc::from(base_trail),
+                comparison_trails,
             });
         }
 
@@ -390,6 +510,8 @@ impl GpsPlot {
         let overlay_samples = &cached.overlay_samples;
         let overlay_min_max = cached.overlay_min_max;
         let base_trail = Rc::clone(&cached.base_trail);
+        let comparison_trails = cached.comparison_trails.clone();
+        let has_compare_trails = comparison_trails.len() >= 2;
 
         let setpoint_ms = view.timeline.setpoint_utc_ms();
         let hover_ms = view.hover_utc_ms();
@@ -462,7 +584,19 @@ impl GpsPlot {
                 self.show_picker = !self.show_picker;
             }
 
-            if let (Some((_, unit)), Some((min_v, max_v))) = (&self.overlay_signal, overlay_min_max) {
+            let showing_by_lap = has_compare_trails && self.color_by_lap;
+            if showing_by_lap {
+                ui.colored_label(
+                    crate::workspace::lap_compare_color(0),
+                    eframe::egui::RichText::new("■ REF").small(),
+                );
+                ui.colored_label(
+                    crate::workspace::lap_compare_color(1),
+                    eframe::egui::RichText::new("■ CMP").small(),
+                );
+            } else if let (Some((_, unit)), Some((min_v, max_v))) =
+                (&self.overlay_signal, overlay_min_max)
+            {
                 let u_str = unit.as_str();
                 ui.colored_label(
                     ui::xy_scatter::scalar_to_color(0.0),
@@ -472,6 +606,18 @@ impl GpsPlot {
                     ui::xy_scatter::scalar_to_color(1.0),
                     eframe::egui::RichText::new(format!("■ {max_v:.1}{u_str}")).small(),
                 );
+            }
+
+            if has_compare_trails
+                && ui
+                    .selectable_label(
+                        self.color_by_lap,
+                        eframe::egui::RichText::new("By Lap").size(11.0),
+                    )
+                    .on_hover_text("Color each compared lap's racing line by its lap color vs signal gradient")
+                    .clicked()
+            {
+                self.color_by_lap = !self.color_by_lap;
             }
 
             if self.overlay_signal.is_some()
@@ -612,6 +758,27 @@ impl GpsPlot {
         let hovered_out = Rc::new(Cell::new(None));
         let clicked_out = Rc::new(Cell::new(None));
 
+        let zoom_distance_window_m = view.comparison_distance_window_m();
+        let comparison_playhead_markers: Vec<(walkers::Position, eframe::egui::Color32)> =
+            if has_compare_trails && let Some(d_play) = playhead_distance_m {
+                comparison_trails
+                    .iter()
+                    .filter_map(|ct| {
+                        let pts = &ct.points;
+                        if pts.is_empty() {
+                            return None;
+                        }
+                        let idx = pts
+                            .partition_point(|&(_, d, _)| d <= d_play)
+                            .saturating_sub(1)
+                            .min(pts.len() - 1);
+                        Some((pts[idx].0, ct.color))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
         let tiles = self
             .tiles
             .get_or_insert_with(|| walkers::HttpTiles::new(EsriWorldImagery, ui.ctx().clone()));
@@ -620,6 +787,13 @@ impl GpsPlot {
             walkers::Map::new(Some(tiles), &mut self.map_memory, center_pos).with_plugin(
                 CarTrajectoryPlugin {
                     trail: base_trail,
+                    comparison_trails: if has_compare_trails && self.color_by_lap {
+                        comparison_trails
+                    } else {
+                        Vec::new()
+                    },
+                    comparison_playhead_markers,
+                    zoom_distance_window_m,
                     start_ms,
                     setpoint_ms,
                     playhead_pos: playhead_fix.map(|(_, lat, lon)| walkers::lon_lat(lon, lat)),
@@ -877,6 +1051,9 @@ fn find_gps_at_distance(
 
 struct CarTrajectoryPlugin {
     trail: Rc<[BaseTrailPoint]>,
+    comparison_trails: Vec<ComparedLapTrail>,
+    comparison_playhead_markers: Vec<(walkers::Position, eframe::egui::Color32)>,
+    zoom_distance_window_m: Option<(f64, f64)>,
     start_ms: i64,
     setpoint_ms: i64,
     playhead_pos: Option<walkers::Position>,
@@ -983,50 +1160,113 @@ impl walkers::Plugin for CarTrajectoryPlugin {
             .map(|tp| projector.project(tp.position).to_pos2())
             .collect();
 
-        let span_ms = (self.setpoint_ms - self.start_ms).max(1) as f64;
-        let mut batch: Vec<eframe::egui::Pos2> = Vec::with_capacity(64);
-        let mut active_style: Option<(TrailStyleKey, eframe::egui::Stroke)> = None;
-
-        let flush_batch =
-            |batch: &mut Vec<eframe::egui::Pos2>,
-             style: &mut Option<(TrailStyleKey, eframe::egui::Stroke)>| {
-                if batch.len() >= 2
-                    && let Some((_, stroke)) = *style
-                {
-                    painter.add(eframe::egui::Shape::line(std::mem::take(batch), stroke));
-                } else {
-                    batch.clear();
+        if !self.comparison_trails.is_empty() {
+            // Multi-lap racing-line overlay colored by unified LAP_COMPARE_PALETTE
+            for ct in self.comparison_trails.iter().rev() {
+                let pts: Vec<(eframe::egui::Pos2, f64, bool)> = ct
+                    .points
+                    .iter()
+                    .map(|&(pos, d_m, gap)| (projector.project(pos).to_pos2(), d_m, gap))
+                    .collect();
+                for i in 1..pts.len() {
+                    if pts[i].2 {
+                        continue;
+                    }
+                    let (p0, _, _) = pts[i - 1];
+                    let (p1, d1, _) = pts[i];
+                    if p0.distance_sq(p1) < 1.0 {
+                        continue;
+                    }
+                    let in_corner = self
+                        .zoom_distance_window_m
+                        .is_none_or(|(d0, dhi)| d1 >= d0 && d1 <= dhi);
+                    let stroke = if in_corner {
+                        eframe::egui::Stroke::new(2.6_f32, ct.color.gamma_multiply(0.92))
+                    } else {
+                        eframe::egui::Stroke::new(1.3_f32, ct.color.gamma_multiply(0.24))
+                    };
+                    painter.line_segment([p0, p1], stroke);
                 }
-                *style = None;
-            };
+            }
+        } else {
+            let span_ms = (self.setpoint_ms - self.start_ms).max(1) as f64;
+            let mut batch: Vec<eframe::egui::Pos2> = Vec::with_capacity(64);
+            let mut active_style: Option<(TrailStyleKey, eframe::egui::Stroke)> = None;
 
-        for i in 1..screen_points.len() {
-            let tp = self.trail[i];
-            if tp.gap_before {
-                flush_batch(&mut batch, &mut active_style);
-                continue;
-            }
-            let p0 = screen_points[i - 1];
-            let p1 = screen_points[i];
-            if p0.distance_sq(p1) < 1.0 {
-                continue;
-            }
-            let (style_key, stroke) = trail_style_for(tp, self.start_ms, self.setpoint_ms, span_ms);
-            match active_style {
-                Some((cur_key, _)) if cur_key == style_key && batch.last() == Some(&p0) => {
-                    batch.push(p1);
-                }
-                _ => {
+            let flush_batch =
+                |batch: &mut Vec<eframe::egui::Pos2>,
+                 style: &mut Option<(TrailStyleKey, eframe::egui::Stroke)>| {
+                    if batch.len() >= 2
+                        && let Some((_, stroke)) = *style
+                    {
+                        painter.add(eframe::egui::Shape::line(std::mem::take(batch), stroke));
+                    } else {
+                        batch.clear();
+                    }
+                    *style = None;
+                };
+
+            for i in 1..screen_points.len() {
+                let tp = self.trail[i];
+                if tp.gap_before {
                     flush_batch(&mut batch, &mut active_style);
-                    batch.push(p0);
-                    batch.push(p1);
-                    active_style = Some((style_key, stroke));
+                    continue;
+                }
+                let p0 = screen_points[i - 1];
+                let p1 = screen_points[i];
+                if p0.distance_sq(p1) < 1.0 {
+                    continue;
+                }
+                let (style_key, mut stroke) =
+                    trail_style_for(tp, self.start_ms, self.setpoint_ms, span_ms);
+                if let Some((d0, dhi)) = self.zoom_distance_window_m {
+                    if tp.distance_m >= d0 && tp.distance_m <= dhi {
+                        stroke.width = stroke.width.max(2.8_f32);
+                    } else {
+                        stroke.width = 1.2_f32;
+                        stroke.color = stroke.color.gamma_multiply(0.22);
+                    }
+                }
+                match active_style {
+                    Some((cur_key, _))
+                        if self.zoom_distance_window_m.is_none()
+                            && cur_key == style_key
+                            && batch.last() == Some(&p0) =>
+                    {
+                        batch.push(p1);
+                    }
+                    _ => {
+                        flush_batch(&mut batch, &mut active_style);
+                        batch.push(p0);
+                        batch.push(p1);
+                        active_style = Some((style_key, stroke));
+                    }
                 }
             }
+            flush_batch(&mut batch, &mut active_style);
         }
-        flush_batch(&mut batch, &mut active_style);
 
         let theme = ui::theme::get_theme(ui.ctx());
+
+        // Zoomed corner badge on map
+        if let Some((d0, d1)) = self.zoom_distance_window_m {
+            let label = format!("Corner: {d0:.0}-{d1:.0} m");
+            let font = eframe::egui::FontId::monospace(10.0);
+            let galley = painter.layout_no_wrap(label, font, eframe::egui::Color32::WHITE);
+            let pad = eframe::egui::vec2(5.0, 2.5);
+            let rect = eframe::egui::Rect::from_min_size(
+                response.rect.min + eframe::egui::vec2(6.0, 6.0),
+                galley.size() + pad * 2.0,
+            );
+            painter.rect(
+                rect,
+                3.0,
+                eframe::egui::Color32::from_black_alpha(180),
+                eframe::egui::Stroke::new(1.0_f32, theme.accent_color()),
+                eframe::egui::StrokeKind::Inside,
+            );
+            painter.galley(rect.min + pad, galley, eframe::egui::Color32::WHITE);
+        }
 
         // Start/Finish timing gate overlay
         if let Some(gate) = self.start_finish_gate {
@@ -1051,6 +1291,22 @@ impl walkers::Plugin for CarTrajectoryPlugin {
                 "S/F",
                 eframe::egui::FontId::monospace(11.0),
                 eframe::egui::Color32::WHITE,
+            );
+        }
+
+        // Secondary compared-lap synchronized vehicle markers at playhead distance
+        for &(pos, col) in self.comparison_playhead_markers.iter().skip(1) {
+            let screen_pt = projector.project(pos).to_pos2();
+            painter.circle_filled(screen_pt, 5.4, col);
+            painter.circle_stroke(
+                screen_pt,
+                6.2,
+                eframe::egui::Stroke::new(1.8_f32, theme.playhead_color()),
+            );
+            painter.circle_stroke(
+                screen_pt,
+                7.4,
+                eframe::egui::Stroke::new(1.2_f32, eframe::egui::Color32::BLACK),
             );
         }
 

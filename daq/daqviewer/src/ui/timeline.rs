@@ -3252,12 +3252,15 @@ pub fn show_chunk_navigator_contents(
                             .unwrap_or_else(|| {
                                 daqcore::time::Time::from_unix_millis(ann.start_utc_ms).label()
                             });
-                        let is_selected = selected_ann_ids.contains(&ann.id);
+                        let compare_slot = selected_ann_ids.iter().position(|id| id == &ann.id);
+                        let is_selected = compare_slot.is_some();
                         let is_active = is_selected
                             || (filter_day.is_some()
                                 && (cur_win_start - ann.start_utc_ms).abs() <= 1_000
                                 && (cur_win_end - ann_end).abs() <= 1_000);
-                        let bar_color = parse_hex_color(&ann.color, accent_color);
+                        let bar_color = compare_slot
+                            .map(crate::workspace::lap_compare_color)
+                            .unwrap_or_else(|| parse_hex_color(&ann.color, accent_color));
                         let time_meta = if dur_s > 0.0 {
                             format!("{start_short} · {dur_s:.0}s")
                         } else {
@@ -3273,6 +3276,15 @@ pub fn show_chunk_navigator_contents(
                             eframe::egui::vec2(inner_w, 22.0),
                             eframe::egui::Sense::click(),
                         );
+                        let cmp_btn_rect = eframe::egui::Rect::from_min_max(
+                            eframe::egui::pos2(row_rect.right() - 20.0, row_rect.top() + 2.0),
+                            eframe::egui::pos2(row_rect.right() - 2.0, row_rect.bottom() - 2.0),
+                        );
+                        let cmp_btn_hovered = ui.input(|i| {
+                            i.pointer
+                                .hover_pos()
+                                .is_some_and(|p| cmp_btn_rect.contains(p))
+                        });
                         if ui.is_rect_visible(row_rect) {
                             let painter = ui.painter_at(row_rect);
                             if is_active || resp.hovered() {
@@ -3301,14 +3313,45 @@ pub fn show_chunk_navigator_contents(
                             );
                             painter.rect_filled(indicator, 1.5, bar_color);
 
-                            // Right metadata
+                            // Inline 1-click `+` / `R` / `✓` compare button on far right
+                            if is_selected || cmp_btn_hovered || resp.hovered() {
+                                painter.rect_filled(
+                                    cmp_btn_rect,
+                                    3.0,
+                                    if is_selected {
+                                        bar_color.gamma_multiply(0.24)
+                                    } else if cmp_btn_hovered {
+                                        accent_color.gamma_multiply(0.22)
+                                    } else {
+                                        theme.border_color().gamma_multiply(0.4)
+                                    },
+                                );
+                                let badge_lbl = match compare_slot {
+                                    Some(0) => "R",
+                                    Some(_) => "C",
+                                    None => "+",
+                                };
+                                painter.text(
+                                    cmp_btn_rect.center(),
+                                    eframe::egui::Align2::CENTER_CENTER,
+                                    badge_lbl,
+                                    eframe::egui::FontId::monospace(10.5),
+                                    if is_selected {
+                                        bar_color
+                                    } else {
+                                        ui.visuals().text_color()
+                                    },
+                                );
+                            }
+
+                            // Right metadata (shifted left of the `+` compare button)
                             let meta_galley = painter.layout_no_wrap(
                                 right_meta,
                                 eframe::egui::FontId::monospace(9.5),
                                 muted_color,
                             );
-                            let meta_x =
-                                (row_rect.right() - meta_galley.size().x - 4.0).max(row_rect.left() + 48.0);
+                            let meta_x = (cmp_btn_rect.left() - meta_galley.size().x - 4.0)
+                                .max(row_rect.left() + 48.0);
                             painter.galley(
                                 eframe::egui::pos2(
                                     meta_x,
@@ -3334,7 +3377,7 @@ pub fn show_chunk_navigator_contents(
                         }
 
                         let hover_txt = format!(
-                            "{} [{}]\nStart: {}\nDuration: {dur_s:.1}s\n{}\nClick: Snap · Shift+Click: Compare · Right-Click: Options",
+                            "{} [{}]\nStart: {}\nDuration: {dur_s:.1}s\n{}\nClick: Focus · Click + (or Shift+Click): Add/Remove Compare · Right-Click: Options",
                             ann.name,
                             ann.category,
                             daqcore::time::Time::from_unix_millis(ann.start_utc_ms).label(),
@@ -3351,7 +3394,10 @@ pub fn show_chunk_navigator_contents(
                         if resp.double_clicked() {
                             req_edit_ann = Some((*ann).clone());
                         } else if resp.clicked() {
-                            if ui.input(|i| i.modifiers.shift) {
+                            let clicked_cmp_btn = resp
+                                .interact_pointer_pos()
+                                .is_some_and(|p| cmp_btn_rect.contains(p));
+                            if clicked_cmp_btn || ui.input(|i| i.modifiers.shift) {
                                 req_compare_ann =
                                     Some((ann.id.clone(), ann.start_utc_ms, ann.end_utc_ms));
                             } else {

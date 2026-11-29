@@ -769,19 +769,93 @@ impl MasterTimeline {
             let was_empty = self.selected_annotation_ids.is_empty();
             self.selected_annotation_ids.push(annotation_id);
             if was_empty {
-                match end_utc_ms {
-                    Some(end_ms) if end_ms > start_utc_ms => {
-                        self.snap_to_range_ms(start_utc_ms, end_ms);
-                    }
-                    _ => {
-                        let half_win = (self.window_ms / 2).clamp(5_000, 30_000);
-                        self.snap_to_range_ms(
-                            start_utc_ms.saturating_sub(half_win),
-                            start_utc_ms.saturating_add(half_win),
-                        );
-                        self.setpoint = time::Time::from_unix_millis(start_utc_ms);
-                    }
-                }
+                self.snap_to_annotation_range(start_utc_ms, end_utc_ms);
+            }
+        }
+    }
+
+    /// Pin `annotation_id` as the Reference (`REF`, index `0`) lap without clearing existing
+    /// overlay laps. If `annotation_id` was already an overlay, it is promoted to index `0`.
+    pub fn set_reference_annotation(
+        &mut self,
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+    ) {
+        self.is_playing = false;
+        if let Some(pos) = self
+            .selected_annotation_ids
+            .iter()
+            .position(|id| id == &annotation_id)
+        {
+            if pos > 0 {
+                let id = self.selected_annotation_ids.remove(pos);
+                self.selected_annotation_ids.insert(0, id);
+            }
+        } else if self.selected_annotation_ids.is_empty() {
+            self.selected_annotation_ids.push(annotation_id);
+        } else {
+            self.selected_annotation_ids[0] = annotation_id;
+        }
+        self.snap_to_annotation_range(start_utc_ms, end_utc_ms);
+    }
+
+    /// Set or replace the primary comparison overlay (`CMP 1`, index `1`) while keeping the
+    /// pinned Reference lap (`REF`, index `0`) intact. If no Reference lap exists yet, this
+    /// annotation becomes the Reference lap.
+    pub fn set_primary_overlay_annotation(
+        &mut self,
+        annotation_id: String,
+        start_utc_ms: i64,
+        end_utc_ms: Option<i64>,
+    ) {
+        self.is_playing = false;
+        if self.selected_annotation_ids.is_empty() {
+            self.selected_annotation_ids.push(annotation_id);
+            self.snap_to_annotation_range(start_utc_ms, end_utc_ms);
+            return;
+        }
+        if self.selected_annotation_ids[0] == annotation_id {
+            return;
+        }
+        if let Some(pos) = self
+            .selected_annotation_ids
+            .iter()
+            .position(|id| id == &annotation_id)
+        {
+            if pos > 1 {
+                let id = self.selected_annotation_ids.remove(pos);
+                self.selected_annotation_ids.insert(1, id);
+            }
+        } else if self.selected_annotation_ids.len() == 1 {
+            self.selected_annotation_ids.push(annotation_id);
+        } else {
+            self.selected_annotation_ids[1] = annotation_id;
+        }
+    }
+
+    /// Swap the Reference (`REF`, index `0`) and primary Overlay (`CMP 1`, index `1`) laps.
+    /// Returns the new Reference annotation ID if a swap occurred.
+    pub fn swap_reference_and_overlay(&mut self) -> Option<String> {
+        if self.selected_annotation_ids.len() < 2 {
+            return None;
+        }
+        self.selected_annotation_ids.swap(0, 1);
+        self.selected_annotation_ids.first().cloned()
+    }
+
+    fn snap_to_annotation_range(&mut self, start_utc_ms: i64, end_utc_ms: Option<i64>) {
+        match end_utc_ms {
+            Some(end_ms) if end_ms > start_utc_ms => {
+                self.snap_to_range_ms(start_utc_ms, end_ms);
+            }
+            _ => {
+                let half_win = (self.window_ms / 2).clamp(5_000, 30_000);
+                self.snap_to_range_ms(
+                    start_utc_ms.saturating_sub(half_win),
+                    start_utc_ms.saturating_add(half_win),
+                );
+                self.setpoint = time::Time::from_unix_millis(start_utc_ms);
             }
         }
     }
@@ -1062,6 +1136,35 @@ mod tests {
 
         tl.toggle_comparison_annotation("stint_2".to_owned(), 1_040_000, Some(1_055_000));
         assert!(!tl.is_comparison_mode());
+    }
+
+    #[test]
+    fn reference_overlay_and_swap_preserve_comparison_roles() {
+        let t0 = time::Time::from_unix_millis(2_000_000);
+        let mut tl = MasterTimeline::live(t0, 30.0).expect("valid live timeline");
+
+        tl.set_reference_annotation("lap_1".to_owned(), 1_000_000, Some(1_025_000));
+        assert_eq!(tl.selected_annotation_ids(), &["lap_1"]);
+        assert_eq!(tl.start_utc_ms(), 1_000_000);
+        assert_eq!(tl.end_utc_ms(), 1_025_000);
+
+        tl.set_primary_overlay_annotation("lap_2".to_owned(), 1_030_000, Some(1_056_000));
+        assert_eq!(tl.selected_annotation_ids(), &["lap_1", "lap_2"]);
+        assert!(tl.is_comparison_mode());
+
+        // Clicking another lap replaces primary overlay without clearing REF
+        tl.set_primary_overlay_annotation("lap_3".to_owned(), 1_060_000, Some(1_084_000));
+        assert_eq!(tl.selected_annotation_ids(), &["lap_1", "lap_3"]);
+
+        // Promoting an existing overlay moves it to REF (slot 0)
+        tl.set_reference_annotation("lap_3".to_owned(), 1_060_000, Some(1_084_000));
+        assert_eq!(tl.selected_annotation_ids(), &["lap_3", "lap_1"]);
+        assert_eq!(tl.start_utc_ms(), 1_060_000);
+        assert_eq!(tl.end_utc_ms(), 1_084_000);
+
+        // Swapping flips REF <-> CMP 1
+        assert_eq!(tl.swap_reference_and_overlay().as_deref(), Some("lap_1"));
+        assert_eq!(tl.selected_annotation_ids(), &["lap_1", "lap_3"]);
     }
 
     #[test]
