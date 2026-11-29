@@ -109,6 +109,7 @@ fn hints(
     cached: &CachedScopeData,
     axes: &[AxisView],
     slots: (usize, usize),
+    compact_y: bool,
 ) -> Vec<egui_plot::AxisHints<'static>> {
     let min_thick = 14.0;
     let mut result = Vec::new();
@@ -126,7 +127,9 @@ fn hints(
             result.push(if let Some(axis) = selected.get(slot) {
                 let tf = cached.unit_transforms[axis.index];
                 let unit = axis.tick_unit.clone();
-                let hint = if unit.is_empty() {
+                let hint = if compact_y {
+                    hint.label_spacing(16.0..=26.0)
+                } else if unit.is_empty() {
                     hint
                 } else {
                     hint.label_spacing(28.0..=40.0)
@@ -139,6 +142,12 @@ fn hints(
                         egui::emath::format_with_decimals_in_range(value, decimals..=decimals);
                     if unit.is_empty() {
                         number
+                    } else if compact_y {
+                        if matches!(unit.as_str(), "%" | "s" | "g") {
+                            format!("{number}{unit}")
+                        } else {
+                            format!("{number} {unit}")
+                        }
                     } else {
                         format!("{number}\n{unit}")
                     }
@@ -443,7 +452,7 @@ impl Scope {
             axis_views.iter().filter(|axis| axis.right).count(),
         );
         let slots = if slots == (0, 0) { (1, 0) } else { slots };
-        let height = ui.available_height().max(160.0);
+        let height = ui.available_height().max(48.0);
         let mut actions = Vec::new();
         let mut move_signal = None;
         let mut external_signal = None;
@@ -468,9 +477,10 @@ impl Scope {
             .filter(|ch| self.config.style(&ch.signal_id).discrete)
             .count();
         let plot_width = ui.available_width().max(1.0);
-        let plot_height = (height - discrete_count as f32 * 36.0).max(100.0);
+        let plot_height = (height - discrete_count as f32 * 36.0).max(48.0);
+        let compact_y = plot_height < 180.0;
         let plot = egui_plot::Plot::new(plot_id)
-            .custom_y_axes(hints(cached, &axis_views, slots))
+            .custom_y_axes(hints(cached, &axis_views, slots, compact_y))
             .width(plot_width)
             .height(plot_height)
             .min_size(egui::vec2(1.0, 1.0))
