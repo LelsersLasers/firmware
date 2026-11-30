@@ -32,6 +32,7 @@ js-sys = "=0.3.85"
 web-sys = { version = "=0.3.85", features = [
     "Window",
     "Document",
+    "HtmlDocument",
     "Location",
     "History",
     "Storage",
@@ -40,5 +41,9 @@ web-sys = { version = "=0.3.85", features = [
     "Url",
     "HtmlAnchorElement",
     "HtmlCanvasElement",
+    "HtmlElement",
+    "HtmlTextAreaElement",
+    "CssStyleDeclaration",
     "Element",
+    "Node",
 ] }

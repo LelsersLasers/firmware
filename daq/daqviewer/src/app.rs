@@ -60,6 +60,10 @@ pub trait ViewerPlatform {
 
     fn poll_platform(&mut self, _state: &mut ViewerState, _ctx: &eframe::egui::Context) {}
 
+    /// Called at the end of each UI frame after all widgets have emitted `egui` output commands
+    /// (e.g. `OutputCommand::CopyText`), allowing web platforms to apply insecure-context fallbacks.
+    fn on_frame_end(&mut self, _ctx: &eframe::egui::Context) {}
+
     fn show_hardware_settings_ui(
         &mut self,
         _ui: &mut eframe::egui::Ui,
@@ -964,6 +968,7 @@ impl ViewerState {
             self.active_workspace_tab.clone(),
             ctx,
         );
+        platform.on_frame_end(ctx);
         ctx.request_repaint();
     }
 }

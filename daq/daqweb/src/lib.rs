@@ -236,5 +236,13 @@ mod tests {
         assert_eq!(downloads.len(), 1);
         assert_eq!(downloads[0].filename, "my_layout.daqview.json");
         assert_eq!(downloads[0].mime_type, "application/json");
+
+        // Any `ctx.copy_text(...)` emitted during a frame (SVG snapshot, CSV, Share URL, etc.)
+        // is forwarded to `BrowserEnv::copy_text_fallback` so plain HTTP / bare IP deployments work.
+        let _ = egui_ctx.run(eframe::egui::RawInput::default(), |ctx| {
+            ctx.copy_text("<svg>snapshot</svg>".to_owned());
+            app.platform.on_frame_end(ctx);
+        });
+        assert_eq!(browser.copied_texts(), vec!["<svg>snapshot</svg>"]);
     }
 }

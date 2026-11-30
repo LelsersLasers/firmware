@@ -74,6 +74,48 @@ mod wasm_entry {
             }
             let _ = web_sys::Url::revoke_object_url(&url);
         }
+
+        fn copy_text_fallback(&self, text: &str) -> bool {
+            let Some(window) = web_sys::window() else {
+                return false;
+            };
+            // On HTTPS / localhost, `eframe` already uses `navigator.clipboard.writeText`.
+            // Only run the legacy `<textarea>` + `execCommand("copy")` fallback on insecure
+            // contexts (e.g. plain HTTP bare IP) where `navigator.clipboard` is undefined.
+            if window.is_secure_context() {
+                return false;
+            }
+            let Some(document) = window.document() else {
+                return false;
+            };
+            let Ok(html_doc) = document.clone().dyn_into::<web_sys::HtmlDocument>() else {
+                return false;
+            };
+            let Some(body) = document.body() else {
+                return false;
+            };
+            let Ok(elem) = document.create_element("textarea") else {
+                return false;
+            };
+            let Ok(textarea) = elem.dyn_into::<web_sys::HtmlTextAreaElement>() else {
+                return false;
+            };
+            textarea.set_value(text);
+            textarea.set_read_only(true);
+            let style = textarea.style();
+            let _ = style.set_property("position", "fixed");
+            let _ = style.set_property("top", "-9999px");
+            let _ = style.set_property("left", "-9999px");
+            let _ = style.set_property("opacity", "0");
+            if body.append_child(&textarea).is_err() {
+                return false;
+            }
+            let _ = textarea.focus();
+            textarea.select();
+            let ok = html_doc.exec_command("copy").unwrap_or(false);
+            let _ = body.remove_child(&textarea);
+            ok
+        }
     }
 
     pub fn run() {

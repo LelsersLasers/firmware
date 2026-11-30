@@ -40,6 +40,13 @@ pub trait BrowserEnv: Send + Sync {
 
     /// Trigger a browser file download (`Blob` + `<a download="filename">`).
     fn trigger_file_download(&self, filename: &str, mime_type: &str, bytes: &[u8]);
+
+    /// Copy `text` to the clipboard using a non-secure-context fallback (e.g. off-screen
+    /// `<textarea>` + `document.execCommand("copy")`) when served over plain HTTP / bare IP
+    /// where `navigator.clipboard` is unavailable. Returns `true` if handled.
+    fn copy_text_fallback(&self, _text: &str) -> bool {
+        false
+    }
 }
 
 /// Recorded file download triggered via [`MemoryBrowserEnv`].
@@ -56,6 +63,7 @@ struct MemoryBrowserState {
     pathname: String,
     storage: BTreeMap<String, String>,
     downloads: Vec<RecordedDownload>,
+    copied_texts: Vec<String>,
 }
 
 /// In-memory [`BrowserEnv`] implementation for headless and E2E tests.
@@ -78,6 +86,7 @@ impl MemoryBrowserEnv {
                 pathname: pathname.into(),
                 storage: BTreeMap::new(),
                 downloads: Vec::new(),
+                copied_texts: Vec::new(),
             })),
         }
     }
@@ -92,6 +101,13 @@ impl MemoryBrowserEnv {
         self.inner
             .lock()
             .map(|g| g.downloads.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn copied_texts(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .map(|g| g.copied_texts.clone())
             .unwrap_or_default()
     }
 }
@@ -138,6 +154,14 @@ impl BrowserEnv for MemoryBrowserEnv {
                 bytes: bytes.to_vec(),
             });
         }
+    }
+
+    fn copy_text_fallback(&self, text: &str) -> bool {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.copied_texts.push(text.to_owned());
+            return true;
+        }
+        false
     }
 }
 
@@ -337,6 +361,21 @@ impl<B: BrowserEnv> ViewerPlatform for WebPlatform<B> {
                 .is_none_or(|t| t.elapsed().as_millis() >= 500);
         if should_sync_url {
             let _ = self.sync_browser_url(state);
+        }
+    }
+
+    fn on_frame_end(&mut self, ctx: &eframe::egui::Context) {
+        let copied: Vec<String> = ctx.output(|o| {
+            o.commands
+                .iter()
+                .filter_map(|cmd| match cmd {
+                    eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        for text in copied {
+            let _ = self.browser.copy_text_fallback(&text);
         }
     }
 
