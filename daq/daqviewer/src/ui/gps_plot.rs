@@ -697,36 +697,41 @@ impl GpsPlot {
                         }
                     });
 
-                // Right-aligned color scale / lap key so width changes never move left buttons
+                // Right-aligned color scale / lap key (only when space permits so `…` is never overlapped)
                 let showing_by_lap = has_compare_trails && self.color_by_lap;
-                ui.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        if showing_by_lap {
-                            ui.colored_label(
-                                crate::workspace::lap_compare_color(1),
-                                eframe::egui::RichText::new("■ CMP").small(),
-                            );
-                            ui.colored_label(
-                                crate::workspace::lap_compare_color(0),
-                                eframe::egui::RichText::new("■ REF").small(),
-                            );
-                        } else if let (Some((_, unit)), Some((min_v, max_v))) =
-                            (&self.overlay_signal, overlay_min_max)
-                        {
-                            let u_str = unit.as_str();
-                            ui.colored_label(
-                                ui::xy_scatter::scalar_to_color(1.0),
-                                eframe::egui::RichText::new(format!("■ {max_v:.1}{u_str}")).small(),
-                            );
-                            ui.colored_label(
-                                ui::xy_scatter::scalar_to_color(0.0),
-                                eframe::egui::RichText::new(format!("■ {min_v:.1}{u_str}")).small(),
-                            );
-                        }
-                    },
-                );
+                let min_legend_w = if showing_by_lap { 74.0 } else { 96.0 };
+                if ui.available_width() >= min_legend_w {
+                    ui.with_layout(
+                        eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if showing_by_lap {
+                                ui.colored_label(
+                                    crate::workspace::lap_compare_color(1),
+                                    eframe::egui::RichText::new("■ CMP").small(),
+                                );
+                                ui.colored_label(
+                                    crate::workspace::lap_compare_color(0),
+                                    eframe::egui::RichText::new("■ REF").small(),
+                                );
+                            } else if let (Some((_, unit)), Some((min_v, max_v))) =
+                                (&self.overlay_signal, overlay_min_max)
+                            {
+                                let u_str = unit.as_str();
+                                ui.colored_label(
+                                    ui::xy_scatter::scalar_to_color(1.0),
+                                    eframe::egui::RichText::new(format!("■ {max_v:.1}{u_str}"))
+                                        .small(),
+                                );
+                                ui.colored_label(
+                                    ui::xy_scatter::scalar_to_color(0.0),
+                                    eframe::egui::RichText::new(format!("■ {min_v:.1}{u_str}"))
+                                        .small(),
+                                );
+                            }
+                        },
+                    );
+                }
             },
         );
 
