@@ -89,70 +89,70 @@ impl AppAction {
     pub fn cmd_palette_actions_for(supports_hardware_widgets: bool) -> Vec<(&'static str, Self)> {
         let mut actions = vec![
             (
-                "Workspace: VD — Handling, Suspension & G-G",
+                "Workspace: Vehicle Dynamics",
                 Self::LoadWorkspacePreset {
                     preset_id: "vd_handling_suspension".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Tires & Load Transfer — Fz/Fx, Wheel Speeds, Roll & Slip",
+                "Workspace: Tires & Load Transfer",
                 Self::LoadWorkspacePreset {
                     preset_id: "tires_load_transfer".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Driver & Lap Analysis — Deltas, Distance Traces & Track Map",
+                "Workspace: Driver & Laps",
                 Self::LoadWorkspacePreset {
                     preset_id: "driver_lap_analysis".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Aerodynamics — Ride Height, Heave, Pitch & Coastdown",
+                "Workspace: Aerodynamics",
                 Self::LoadWorkspacePreset {
                     preset_id: "aero_ride_height".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Brakes, Slip & MCAN Torque Response",
+                "Workspace: Brakes & Slip",
                 Self::LoadWorkspacePreset {
                     preset_id: "brakes_controls_tv".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Powertrain — Accumulator, Torque, Efficiency & Overload",
+                "Workspace: Powertrain",
                 Self::LoadWorkspacePreset {
                     preset_id: "powertrain_accumulator".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Thermals & Cooling — IGBTs, Motors, Oil, Pack & Pumps",
+                "Workspace: Thermals",
                 Self::LoadWorkspacePreset {
                     preset_id: "thermals_cooling".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Sensors & Controls — IMU, GPS, Pedals & Steering",
+                "Workspace: Sensors & Controls",
                 Self::LoadWorkspacePreset {
                     preset_id: "sensors_controls".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Workspace: Trackside Live Debug — CAN Table, States, Health & Laps",
+                "Workspace: Live Debug",
                 Self::LoadWorkspacePreset {
                     preset_id: "trackside_live_debug".to_owned(),
                     apply_time_context: true,
                 },
             ),
             (
-                "Detect GPS Laps in Current Window",
+                "Detect GPS Laps",
                 Self::DetectLaps {
                     gate: None,
                     range_ms: None,
@@ -160,54 +160,48 @@ impl AppAction {
                 },
             ),
             (
-                "Export Dataset (Parquet / CSV / MATLAB .mat)...",
+                "Export Dataset (Parquet / CSV / MAT)...",
                 Self::OpenExportDataModal,
             ),
             (
-                "Save / Import Workspace View (.daqview.json / Share String)...",
+                "Save / Import Workspace View...",
                 Self::OpenWorkspaceViewModal,
             ),
+            ("Copy Share URL", Self::CopyWorkspaceShareUrl),
+            ("Copy Share String", Self::CopyWorkspaceShareString),
+            ("Undo (Ctrl+Z)", Self::Undo),
+            ("Redo (Ctrl+Shift+Z)", Self::Redo),
+            ("Clear Workspace", Self::ClearWorkspace),
             (
-                "Copy Workspace Share URL (/daqview/daqview1:...)",
-                Self::CopyWorkspaceShareUrl,
-            ),
-            (
-                "Copy Workspace Share String (daqview1:...)",
-                Self::CopyWorkspaceShareString,
-            ),
-            ("Edit: Undo (Ctrl+Z)", Self::Undo),
-            ("Edit: Redo (Ctrl+Shift+Z)", Self::Redo),
-            ("Clear Workspace (Close All Views)", Self::ClearWorkspace),
-            (
-                "Spawn YT Plot",
+                "Spawn: YT Plot",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::ScopeEmpty),
             ),
             (
-                "Spawn State Lanes",
+                "Spawn: State Lanes",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::StateLane),
             ),
             (
-                "Spawn XY Scatter",
+                "Spawn: XY Scatter",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::XYScatter),
             ),
             (
-                "Spawn Histogram (Damper / Speed / Power)",
+                "Spawn: Histogram",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::Histogram),
             ),
             (
-                "Preset: Damper Velocity Histogram",
+                "Preset: Damper Velocity",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetDamperHistogram),
             ),
             (
-                "Preset: Speed Distribution Histogram",
+                "Preset: Speed Distribution",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetSpeedHistogram),
             ),
             (
-                "Spawn Lap & Stint Summary Table",
+                "Spawn: Lap Summary",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::LapSummary),
             ),
             (
-                "Spawn GPS Plot",
+                "Spawn: GPS Track",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::GpsPlot),
             ),
             (
@@ -215,31 +209,31 @@ impl AppAction {
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetGgDiagram),
             ),
             (
-                "Preset: Handling Understeer",
+                "Preset: Understeer",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetHandlingUndersteer),
             ),
             (
-                "Preset: Battery Pack Overview",
+                "Preset: Battery Pack",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::PresetBatteryOverview),
             ),
             (
-                "Spawn CAN Table",
+                "Spawn: CAN Table",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::ViewerTable),
             ),
             (
-                "Spawn CAN List",
+                "Spawn: CAN List",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::ViewerList),
             ),
             (
-                "Spawn Bus Load",
+                "Spawn: Bus Load",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::BusLoad),
             ),
             (
-                "Spawn Jitter",
+                "Spawn: Jitter",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::Jitter),
             ),
             (
-                "Spawn daqcloud Stats Dashboard",
+                "Spawn: Cloud Stats",
                 Self::SpawnWidget(widget_constructor::WidgetConstructor::CloudStats),
             ),
         ];
@@ -247,19 +241,19 @@ impl AppAction {
         if supports_hardware_widgets {
             actions.extend([
                 (
-                    "Spawn Bootloader",
+                    "Spawn: Bootloader",
                     Self::SpawnWidget(widget_constructor::WidgetConstructor::Bootloader),
                 ),
                 (
-                    "Spawn Log Parser",
+                    "Spawn: Log Parser",
                     Self::SpawnWidget(widget_constructor::WidgetConstructor::LogParser),
                 ),
                 (
-                    "Spawn Send UI",
+                    "Spawn: Send UI",
                     Self::SpawnWidget(widget_constructor::WidgetConstructor::SendUi),
                 ),
                 (
-                    "Spawn HIL",
+                    "Spawn: HIL",
                     Self::SpawnWidget(widget_constructor::WidgetConstructor::Hil),
                 ),
             ]);
