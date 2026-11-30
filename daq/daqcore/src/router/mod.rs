@@ -727,6 +727,53 @@ impl VirtualTimelineRouter {
         &mut self.timeline
     }
 
+    /// When Comparison Mode (`2+` selected annotations) is active, returns the Reference
+    /// annotation's `(start_utc_ms, end_utc_ms)` bounds so playback stays anchored to the
+    /// compared laps.
+    pub fn active_comparison_bounds_ms(&self) -> Option<(i64, i64)> {
+        if !self.timeline.is_comparison_mode() {
+            return None;
+        }
+        let ref_id = self.timeline.selected_annotation_ids().first()?;
+        let all_anns = self.all_annotations_cached().ok()?;
+        let ann = all_anns.iter().find(|a| &a.id == ref_id)?;
+        let end = ann.end_utc_ms?;
+        (end > ann.start_utc_ms).then_some((ann.start_utc_ms, end))
+    }
+
+    /// Toggle timeline playback. In Comparison Mode, if the playhead is currently outside the
+    /// Reference lap (or at its end), snaps the viewport and playhead to the start of the
+    /// Reference lap before starting playback so all comparison plots animate immediately.
+    pub fn toggle_playback(&mut self) {
+        if self.timeline.is_live() || self.timeline.is_playing() {
+            self.timeline.toggle_playing();
+            return;
+        }
+        if let Some((ref_start, ref_end)) = self.active_comparison_bounds_ms() {
+            let cur_ms = self.timeline.setpoint_utc_ms();
+            if cur_ms < ref_start || cur_ms >= ref_end.saturating_sub(50) {
+                self.timeline.snap_to_range_ms(ref_start, ref_end);
+                self.timeline
+                    .set_setpoint(crate::time::Time::from_unix_millis(ref_start));
+            }
+        }
+        self.timeline.set_playing(true);
+    }
+
+    /// Advance active playback by `real_dt_secs`. In Comparison Mode, loops playback cleanly
+    /// within the Reference lap's bounds.
+    pub fn advance_playback(&mut self, real_dt_secs: f64) -> bool {
+        if !self.timeline.is_playing() {
+            return false;
+        }
+        if let Some((ref_start, ref_end)) = self.active_comparison_bounds_ms() {
+            self.timeline
+                .advance_playback_in_bounds(real_dt_secs, ref_start, ref_end)
+        } else {
+            self.timeline.advance_playback(real_dt_secs)
+        }
+    }
+
     pub fn formula_engine(&self) -> &FormulaEngine {
         &self.formula_engine
     }

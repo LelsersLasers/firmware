@@ -313,6 +313,10 @@ impl LapSummary {
         });
 
         // 1. Fixed single-row Active Data Sources Bar: left-anchored invariant controls + scrollable pills
+        let active_anns: Vec<&daqcore::storage::Annotation> = selected_ids
+            .iter()
+            .filter_map(|id| all_anns.iter().find(|a| &a.id == id))
+            .collect();
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 22.0),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -328,11 +332,56 @@ impl LapSummary {
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
                 )
                 .ui(ui, |ui| {
-                    ui.set_min_width(240.0);
+                    ui.set_min_width(250.0);
+                    if !active_anns.is_empty() {
+                        ui.label(
+                            egui::RichText::new("Active Comparison")
+                                .small()
+                                .strong()
+                                .weak(),
+                        );
+                        for (slot, ann) in active_anns.iter().enumerate() {
+                            let col = crate::workspace::lap_compare_color(slot);
+                            let role = if slot == 0 { "REF" } else { "CMP" };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(role)
+                                        .monospace()
+                                        .strong()
+                                        .size(9.5)
+                                        .color(col),
+                                );
+                                ui.label(
+                                    egui::RichText::new(crate::workspace::compact_lap_name(
+                                        &ann.name,
+                                    ))
+                                    .size(10.5),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button("×")
+                                            .on_hover_text("Remove from comparison")
+                                            .clicked()
+                                        {
+                                            action_queue.push(action::AppAction::FocusAnnotation {
+                                                annotation_id: ann.id.clone(),
+                                                start_utc_ms: ann.start_utc_ms,
+                                                end_utc_ms: ann.end_utc_ms,
+                                                toggle_compare: true,
+                                            });
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                        ui.separator();
+                    }
                     ui.add(
                         egui::TextEdit::singleline(&mut self.add_lap_search)
                             .hint_text("Filter laps across all stints...")
-                            .desired_width(230.0),
+                            .desired_width(240.0),
                     );
                     ui.separator();
                     let q = self.add_lap_search.trim().to_ascii_lowercase();
@@ -411,11 +460,6 @@ impl LapSummary {
                 ui.separator();
 
                 // Variable-width REF / CMP chips in a single non-wrapping horizontal strip
-                let active_anns: Vec<&daqcore::storage::Annotation> = selected_ids
-                    .iter()
-                    .filter_map(|id| all_anns.iter().find(|a| &a.id == id))
-                    .collect();
-
                 egui::ScrollArea::horizontal()
                     .id_salt(("lap_summary_chips_hscroll", self.instance_num))
                     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -436,7 +480,9 @@ impl LapSummary {
                                 for (slot, ann) in active_anns.iter().enumerate() {
                                     let col = crate::workspace::lap_compare_color(slot);
                                     let role = if slot == 0 { "REF" } else { "CMP" };
-                                    let short_name = crate::workspace::compact_lap_name(&ann.name);
+                                    let compact = crate::workspace::compact_lap_name(&ann.name);
+                                    let short_name =
+                                        compact.strip_prefix("Driving ").unwrap_or(compact);
                                     let dur_s = ann
                                         .end_utc_ms
                                         .map(|e| (e - ann.start_utc_ms).max(0) as f64 / 1000.0);
