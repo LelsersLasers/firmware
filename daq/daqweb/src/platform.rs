@@ -18,7 +18,7 @@ use std::{
 };
 
 pub const WEB_SETTINGS_STORAGE_KEY: &str = "per_daqweb_settings_v1";
-pub const CURRENT_WEB_PRESET_VERSION: u32 = 4;
+pub const CURRENT_WEB_PRESET_VERSION: u32 = 5;
 
 /// Browser environment abstraction implemented by `WasmBrowserEnv` (`web_sys` in the browser)
 /// and [`MemoryBrowserEnv`] (in headless/integration tests).

@@ -1,8 +1,8 @@
 {
   "id": "thermals_cooling",
   "schema_version": 1,
-  "name": "Thermals & Cooling — IGBTs, Motors, Oil, Pack & Pumps",
-  "description": "Thermal & cooling validation workspace: IGBT/Inverter/Motor/Gearbox-Oil/Pack temperatures with VCU derating & FSAE 60 C limit lines, Cooling Pump & Fan State Lanes, Coolant Flowrates, and Pack/IGBT Temp vs Power scatters.",
+  "name": "Thermals — IGBTs, Motors, Oil & Pack",
+  "description": "Thermal validation workspace: IGBT, Inverter Cold Plate, Motor, Gearbox Oil, and Pack temperatures with VCU derating & FSAE 60 C limit lines, plus Pack/IGBT Temp vs Power scatters.",
   "custom_formulas": [],
   "layout": {
     "type": "linear",
@@ -12,7 +12,7 @@
       {
         "type": "linear",
         "dir": "vertical",
-        "shares": [0.35, 0.35, 0.3],
+        "shares": [0.5, 0.5],
         "children": [
           {
             "type": "tabs",
@@ -131,38 +131,6 @@
                   { "signal_id": "thermals.pack_temp_margin_c" },
                   { "signal_id": "powertrain.heat_loss_kw" },
                   { "signal_id": "battery.power_rms_30s_kw" }
-                ]
-              }
-            ]
-          },
-          {
-            "type": "tabs",
-            "active": 0,
-            "children": [
-              {
-                "type": "pane",
-                "widget": "state_lane",
-                "title": "Cooling Pumps, Fans & Thermal Fault Lanes",
-                "lanes": [
-                  { "signal_id": "coolant_out.is_powertrain_pumps_enabled" },
-                  { "signal_id": "coolant_out.is_hx_fan_enabled" },
-                  { "signal_id": "coolant_out.is_batt_fans_enabled" },
-                  { "signal_id": "a_box_fault_sync.PACK_WARM" },
-                  { "signal_id": "a_box_fault_sync.PACK_OVERTEMP" }
-                ]
-              },
-              {
-                "type": "pane",
-                "widget": "scope",
-                "title": "Coolant Flowrates & Pump/Fan Currents",
-                "x_mode": "utc_time",
-                "channels": [
-                  { "signal_id": "flowrates.drivetrain_flowrate" },
-                  { "signal_id": "flowrates.battery_flowrate" },
-                  { "signal_id": "pump_and_fan_current.i_pump1" },
-                  { "signal_id": "pump_and_fan_current.i_pump2" },
-                  { "signal_id": "pump_and_fan_current.i_fan1" },
-                  { "signal_id": "pump_and_fan_current.i_fan2" }
                 ]
               }
             ]
