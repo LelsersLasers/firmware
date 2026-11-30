@@ -393,9 +393,6 @@ impl ViewerState {
                             "Failed to apply workspace preset '{preset_id}': {err}"
                         ));
                     } else {
-                        if preset_id == "driver_lap_analysis" {
-                            self.is_sidebar_open = false;
-                        }
                         self.active_workspace_tab = Some(preset_id);
                         platform.on_workspace_changed(self);
                     }
