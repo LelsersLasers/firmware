@@ -94,6 +94,28 @@
               {
                 "type": "pane",
                 "widget": "xy_scatter",
+                "title": "Chassis Roll vs Ay (Roll Gradient)",
+                "x_signal": "vd.ay_filt_g",
+                "y_signal": "vd.chassis_roll_deg",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Roll Displacement vs Ay",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "vd.front_roll_displacement_mm",
+                "z_color_signal": "vd.rear_roll_displacement_mm",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
                 "title": "Shockpot vs Ay",
                 "x_signal": "IMU_acceleration.Y_axis",
                 "y_signal": "front_shockpots.left",
@@ -214,6 +236,27 @@
                 "widget": "gps_plot",
                 "title": "GPS Track: Ay",
                 "color_signal": "IMU_acceleration.Y_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Yaw Rate",
+                "color_signal": "IMU_angular_rate.Z_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Throttle",
+                "color_signal": "pedals.throttle",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Brake",
+                "color_signal": "pedals.brake",
                 "max_distance_meters": 500.0
               }
             ]

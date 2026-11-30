@@ -51,18 +51,6 @@
                 "equal_aspect": false,
                 "show_g_rings": false,
                 "filter_expr": "brakes.pressure_psi > 5"
-              },
-              {
-                "type": "pane",
-                "widget": "xy_scatter",
-                "title": "MCAN Commanded vs Actual Torque (1:1)",
-                "x_signal": "powertrain.total_setpoint_torque_nm",
-                "y_signal": "powertrain.total_actual_torque_nm",
-                "z_color_signal": "vd.speed_mps",
-                "equal_aspect": false,
-                "show_g_rings": false,
-                "fit_mode": "linear",
-                "show_unity_line": true
               }
             ]
           },

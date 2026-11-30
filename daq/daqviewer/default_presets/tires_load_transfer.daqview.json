@@ -118,18 +118,6 @@
               {
                 "type": "pane",
                 "widget": "xy_scatter",
-                "title": "Chassis Roll vs Ay (Roll Gradient)",
-                "x_signal": "vd.ay_filt_g",
-                "y_signal": "vd.chassis_roll_deg",
-                "z_color_signal": "vd.speed_mps",
-                "equal_aspect": false,
-                "show_g_rings": false,
-                "fit_mode": "linear",
-                "color_by_run": true
-              },
-              {
-                "type": "pane",
-                "widget": "xy_scatter",
                 "title": "Fy/Fz (Mu Lat) vs Velocity",
                 "x_signal": "vd.speed_mps",
                 "y_signal": "vd.mu_lat_total",

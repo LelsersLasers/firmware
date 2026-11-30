@@ -75,6 +75,22 @@
                   { "signal_id": "INVD_TEMPS.AMK_InverterTemp" },
                   { "signal_id": "thermals.max_inverter_temp_c" }
                 ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Actual Torque and Cold Plate Temperature vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "INVA_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVB_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVC_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVD_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVA_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVB_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVC_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVD_TEMPS.AMK_InverterTemp" }
+                ]
               }
             ]
           },

@@ -207,6 +207,48 @@
                 "equal_aspect": false,
                 "show_g_rings": false,
                 "power_limit_kw": 80.0
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "MCAN Commanded vs Actual Torque (1:1)",
+                "x_signal": "powertrain.total_setpoint_torque_nm",
+                "y_signal": "powertrain.total_actual_torque_nm",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "show_unity_line": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "AMK Actual Torque vs Speed",
+                "x_signal": "INVC_CRIT.AMK_ActualSpeed",
+                "y_signal": "INVC_CRIT.AMK_ActualTorque",
+                "z_color_signal": "battery.power_kw",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Motor Overload vs Actual Torque",
+                "x_signal": "INVC_CRIT.AMK_ActualTorque",
+                "y_signal": "INVC_CRIT.AMK_DisplayOverloadMotor",
+                "z_color_signal": "INVC_CRIT.AMK_DisplayOverloadInverter",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Inverter Overload vs Actual Torque",
+                "x_signal": "INVC_CRIT.AMK_ActualTorque",
+                "y_signal": "INVC_CRIT.AMK_DisplayOverloadInverter",
+                "z_color_signal": "INVC_CRIT.AMK_DisplayOverloadMotor",
+                "equal_aspect": false,
+                "show_g_rings": false
               }
             ]
           },
