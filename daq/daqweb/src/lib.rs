@@ -236,5 +236,28 @@ mod tests {
         assert_eq!(downloads.len(), 1);
         assert_eq!(downloads[0].filename, "my_layout.daqview.json");
         assert_eq!(downloads[0].mime_type, "application/json");
+
+        // On plain HTTP / bare IP (`!is_secure_context()`), any `ctx.copy_text(...)` emitted
+        // during a frame opens the manual Ctrl+C / Download fallback modal and supports direct download.
+        let mut fallback_text = None;
+        let _ = egui_ctx.run(eframe::egui::RawInput::default(), |ctx| {
+            ctx.copy_text("<svg>snapshot</svg>".to_owned());
+            fallback_text = app.platform.on_frame_end(ctx);
+        });
+        assert_eq!(fallback_text.as_deref(), Some("<svg>snapshot</svg>"));
+        assert_eq!(browser.copied_texts(), vec!["<svg>snapshot</svg>"]);
+        let fallback_state = daqviewer::app::ClipboardFallbackState::from_text(
+            fallback_text.expect("fallback text"),
+        );
+        assert_eq!(fallback_state.filename, "plot_snapshot.svg");
+        assert_eq!(fallback_state.mime_type, "image/svg+xml");
+        assert!(app.platform.download_text_file(
+            &fallback_state.filename,
+            &fallback_state.mime_type,
+            &fallback_state.text,
+        ));
+        let downloads = browser.downloads();
+        assert_eq!(downloads.last().unwrap().filename, "plot_snapshot.svg");
+        assert_eq!(downloads.last().unwrap().mime_type, "image/svg+xml");
     }
 }

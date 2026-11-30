@@ -41,16 +41,17 @@ impl CommandPalette {
 
         let cmd_list = action::AppAction::cmd_palette_actions_for(supports_hardware_widgets);
 
-        // filtering Logic
+        // Multi-token substring matching (e.g. "ws therm", "spawn gps")
+        let query_lower = self.palette_search.to_lowercase();
+        let tokens: Vec<&str> = query_lower.split_whitespace().collect();
         let filtered_options: Vec<_> = cmd_list
             .iter()
             .filter(|(label, _)| {
-                if self.palette_search.is_empty() {
+                if tokens.is_empty() {
                     true
                 } else {
-                    label
-                        .to_lowercase()
-                        .contains(&self.palette_search.to_lowercase())
+                    let hay = label.to_lowercase();
+                    tokens.iter().all(|tok| hay.contains(tok))
                 }
             })
             .collect();
@@ -104,37 +105,42 @@ impl CommandPalette {
                 eframe::egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.vertical_centered_justified(|ui| {
-                            if filtered_options.is_empty() {
-                                ui.label("No commands found");
-                            } else {
-                                for (i, (label, cmd_action)) in filtered_options.iter().enumerate()
-                                {
-                                    let is_selected = i == self.palette_index;
-                                    let selection = ui.visuals().selection;
-                                    let fill = if is_selected {
-                                        selection.bg_fill
-                                    } else {
-                                        eframe::egui::Color32::TRANSPARENT
-                                    };
+                        ui.with_layout(
+                            eframe::egui::Layout::top_down_justified(eframe::egui::Align::LEFT),
+                            |ui| {
+                                if filtered_options.is_empty() {
+                                    ui.label("No commands found");
+                                } else {
+                                    for (i, (label, cmd_action)) in
+                                        filtered_options.iter().enumerate()
+                                    {
+                                        let is_selected = i == self.palette_index;
+                                        let selection = ui.visuals().selection;
+                                        let fill = if is_selected {
+                                            selection.bg_fill
+                                        } else {
+                                            eframe::egui::Color32::TRANSPARENT
+                                        };
 
-                                    let stroke = if is_selected {
-                                        selection.stroke
-                                    } else {
-                                        eframe::egui::Stroke::NONE
-                                    };
+                                        let stroke = if is_selected {
+                                            selection.stroke
+                                        } else {
+                                            eframe::egui::Stroke::NONE
+                                        };
 
-                                    let button =
-                                        eframe::egui::Button::new(*label).fill(fill).stroke(stroke);
+                                        let button = eframe::egui::Button::new(*label)
+                                            .fill(fill)
+                                            .stroke(stroke);
 
-                                    let response = ui.add(button);
-                                    if response.clicked() {
-                                        action_queue.push(cmd_action.clone());
-                                        self.show_command_palette = false;
+                                        let response = ui.add(button);
+                                        if response.clicked() {
+                                            action_queue.push(cmd_action.clone());
+                                            self.show_command_palette = false;
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            },
+                        );
                     });
             });
 
