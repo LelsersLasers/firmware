@@ -64,6 +64,16 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    vehicle_profiles (id) {
+        id -> Text,
+        name -> Text,
+        description -> Text,
+        params_json -> Text,
+        updated_at_ms -> BigInt,
+    }
+}
+
 diesel::joinable!(annotations -> track_days (track_day_id));
 diesel::joinable!(partitions -> track_days (track_day_id));
 diesel::joinable!(raw_assets -> track_days (track_day_id));
@@ -74,4 +84,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     partitions,
     raw_assets,
     track_days,
+    vehicle_profiles,
 );

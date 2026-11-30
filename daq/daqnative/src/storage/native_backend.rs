@@ -467,6 +467,23 @@ impl RouterBackend for NativeRouterBackend {
         Ok(deleted)
     }
 
+    fn query_all_vehicle_profiles(
+        &self,
+    ) -> Result<Vec<daqcore::analysis::VehicleProfile>, RouterError> {
+        Ok(self.registry.list_vehicle_profiles()?)
+    }
+
+    fn upsert_vehicle_profile(
+        &mut self,
+        profile: &daqcore::analysis::VehicleProfile,
+    ) -> Result<bool, RouterError> {
+        let applied = self.registry.upsert_vehicle_profile(profile)?;
+        if applied && let Some(cloud) = &self.cloud_sync {
+            cloud.push_vehicle_profile(profile.clone());
+        }
+        Ok(applied)
+    }
+
     fn set_repaint_callback(&mut self, callback: Option<RepaintCallback>) {
         self.repaint_cb = callback.clone();
         self.loader.set_repaint_callback(callback.clone());
@@ -579,6 +596,7 @@ impl RouterBackend for NativeRouterBackend {
             reload_partitions: false,
             invalidate_annotations: false,
             reload_derived_signals: false,
+            reload_vehicle_profiles: false,
         };
 
         for ev in events {
@@ -593,6 +611,9 @@ impl RouterBackend for NativeRouterBackend {
                 }
                 CloudSyncEvent::DerivedSignalsUpdated => {
                     outcome.reload_derived_signals = true;
+                }
+                CloudSyncEvent::VehicleProfilesUpdated => {
+                    outcome.reload_vehicle_profiles = true;
                 }
                 CloudSyncEvent::PartitionUploaded { .. } | CloudSyncEvent::Error(_) => {}
             }

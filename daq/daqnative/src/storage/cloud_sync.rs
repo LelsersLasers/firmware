@@ -1,6 +1,8 @@
 use crate::{
     router::RepaintCallback,
-    storage::{Annotation, DerivedSignalDef, PartitionManifest, Registry, TrackDay},
+    storage::{
+        Annotation, DerivedSignalDef, PartitionManifest, Registry, TrackDay, VehicleProfile,
+    },
 };
 use futures_util::StreamExt as _;
 use sha2::Digest as _;
@@ -22,8 +24,8 @@ pub use daqcore::storage::{
     AnnotationPatchRequest, AnnotationUpsertPayload, AssetUploadResponse, BackendLoadingActivity,
     CHECKSUM_HEADER, CatalogResponse, CloudStatsResponse, CloudStatsSnapshot, CloudSyncCommand,
     CloudSyncEvent, CloudSyncStatus, CloudSyncSummary, CloudWsMessage, DerivedSignalUpsertPayload,
-    RANGE_CHECKSUM_HEADER, compute_sha256_hex, http_base_to_ws_url, is_safe_path_segment,
-    normalize_http_base_url,
+    RANGE_CHECKSUM_HEADER, VehicleProfileUpsertPayload, compute_sha256_hex, http_base_to_ws_url,
+    is_safe_path_segment, normalize_http_base_url,
 };
 
 const UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
@@ -367,6 +369,12 @@ impl CloudSyncHandle {
             .send(CloudSyncCommand::DeleteDerivedSignal { id, updated_at_ms });
     }
 
+    pub fn push_vehicle_profile(&self, profile: VehicleProfile) {
+        let _ = self
+            .cmd_tx
+            .send(CloudSyncCommand::PushVehicleProfile { profile });
+    }
+
     /// Drain all pending [`CloudSyncEvent`]s without blocking.
     pub fn drain_events(&self) -> Vec<CloudSyncEvent> {
         let mut out = Vec::new();
@@ -538,6 +546,15 @@ async fn run_cloud_sync_runtime(
                                         .unwrap_or(false)
                                 {
                                     let _ = ws_event_tx.send(CloudSyncEvent::DerivedSignalsUpdated);
+                                    notify_repaint(&ws_repaint);
+                                }
+                            }
+                            CloudWsMessage::VehicleProfileUpdated { profile } => {
+                                if let Ok(reg) = Registry::open_store(&ws_store_dir)
+                                    && reg.upsert_vehicle_profile(&profile).unwrap_or(false)
+                                {
+                                    let _ =
+                                        ws_event_tx.send(CloudSyncEvent::VehicleProfilesUpdated);
                                     notify_repaint(&ws_repaint);
                                 }
                             }
@@ -786,6 +803,19 @@ async fn run_cloud_sync_runtime(
                     Ok(_) => {}
                 }
             }
+            CloudSyncCommand::PushVehicleProfile { profile } => {
+                let url = format!("{base_url}/api/v1/vehicle-params");
+                let payload = VehicleProfileUpsertPayload::Single(Box::new(profile));
+                match client.post(&url).json(&payload).send().await {
+                    Ok(resp) if !resp.status().is_success() => {
+                        record_write_http_status(resp.status(), &url);
+                    }
+                    Err(err) => {
+                        log::warn!("Failed to push vehicle profile to {url}: {err}");
+                    }
+                    Ok(_) => {}
+                }
+            }
             CloudSyncCommand::FetchStats => {
                 update_status_snapshot(&metrics, &status, &base_url, |m| {
                     m.stats_fetching = true;
@@ -921,6 +951,39 @@ async fn sync_catalog_and_overviews(
         }
     }
 
+    let mut remote_profile_map: HashMap<String, i64> = HashMap::new();
+    let mut vehicle_profiles_changed = false;
+    for profile in &catalog.vehicle_profiles {
+        remote_profile_map.insert(profile.id.clone(), profile.updated_at_ms);
+        if reg
+            .upsert_vehicle_profile(profile)
+            .map_err(|e| format!("Failed to upsert remote vehicle profile {}: {e}", profile.id))?
+        {
+            vehicle_profiles_changed = true;
+        }
+    }
+
+    // Push any offline-edited or newer local vehicle profiles to `daqcloud`.
+    if let Ok(local_profiles) = reg.list_vehicle_profiles() {
+        let to_push: Vec<VehicleProfile> = local_profiles
+            .into_iter()
+            .filter(|local| {
+                remote_profile_map
+                    .get(&local.id)
+                    .map_or(local.updated_at_ms > 0, |&remote_ts| {
+                        local.updated_at_ms > remote_ts
+                    })
+            })
+            .collect();
+        if !to_push.is_empty() {
+            let profile_url = format!("{base_url}/api/v1/vehicle-params");
+            let payload = VehicleProfileUpsertPayload::Batch(to_push);
+            if let Err(err) = client.post(&profile_url).json(&payload).send().await {
+                log::warn!("Failed to push batch vehicle profiles to {profile_url}: {err}");
+            }
+        }
+    }
+
     let mut complete_count = 0usize;
     for manifest in &catalog.partitions {
         let part_dir = store_dir.join("partitions").join(&manifest.partition_id);
@@ -962,6 +1025,9 @@ async fn sync_catalog_and_overviews(
     }
     if derived_changed {
         let _ = event_tx.send(CloudSyncEvent::DerivedSignalsUpdated);
+    }
+    if vehicle_profiles_changed {
+        let _ = event_tx.send(CloudSyncEvent::VehicleProfilesUpdated);
     }
     notify_repaint(repaint_cb);
 

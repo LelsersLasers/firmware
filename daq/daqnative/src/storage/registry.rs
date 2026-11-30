@@ -2,7 +2,9 @@ use crate::{
     log_parse::correlate,
     storage::{
         partition_writer::PartitionManifest,
-        schema::{annotations, derived_signals, partitions, raw_assets, track_days},
+        schema::{
+            annotations, derived_signals, partitions, raw_assets, track_days, vehicle_profiles,
+        },
     },
 };
 use diesel::connection::SimpleConnection as _;
@@ -68,7 +70,7 @@ impl From<serde_json::Error> for RegistryError {
 
 pub use daqcore::storage::{
     Annotation, DerivedSignalDef, LOCAL_REGISTRY_FILENAME, RawAssetRecord, RegisteredPartition,
-    TrackDay, default_track_day_title,
+    TrackDay, VehicleProfile, default_track_day_title,
 };
 
 #[derive(Debug, Clone, Queryable, Selectable, Insertable, AsChangeset)]
@@ -254,6 +256,47 @@ impl From<&DerivedSignalDef> for DerivedSignalRow {
     }
 }
 
+#[derive(Debug, Clone, Queryable, Selectable, Insertable, AsChangeset)]
+#[diesel(table_name = vehicle_profiles)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct VehicleProfileRow {
+    id: String,
+    name: String,
+    description: String,
+    params_json: String,
+    updated_at_ms: i64,
+}
+
+impl VehicleProfileRow {
+    fn from_profile(profile: &VehicleProfile) -> Result<Self, RegistryError> {
+        let id = profile.id.trim().to_owned();
+        let name = if profile.name.trim().is_empty() {
+            id.clone()
+        } else {
+            profile.name.trim().to_owned()
+        };
+        let params_json = serde_json::to_string(&profile.params)?;
+        Ok(Self {
+            id,
+            name,
+            description: profile.description.trim().to_owned(),
+            params_json,
+            updated_at_ms: profile.updated_at_ms,
+        })
+    }
+
+    fn into_profile(self) -> Result<VehicleProfile, RegistryError> {
+        let params = serde_json::from_str(&self.params_json)?;
+        Ok(VehicleProfile {
+            id: self.id,
+            name: self.name,
+            description: self.description,
+            params,
+            updated_at_ms: self.updated_at_ms,
+        })
+    }
+}
+
 #[derive(Debug)]
 struct SqliteConnectionCustomizer;
 
@@ -319,6 +362,7 @@ impl Registry {
                 .map_err(RegistryError::Migration)?
                 .is_empty();
             Self::seed_builtin_derived_signals_in_conn(&mut conn)?;
+            Self::seed_builtin_vehicle_profiles_in_conn(&mut conn)?;
             if any_applied {
                 Self::renumber_auto_stints_in_conn(&mut conn, None)?;
             }
@@ -1156,6 +1200,113 @@ impl Registry {
                     diesel::insert_into(derived_signals::table)
                         .values(&tombstone)
                         .execute(conn)?;
+                    Ok(true)
+                }
+            }
+        })
+        .map_err(RegistryError::from)
+    }
+
+    fn seed_builtin_vehicle_profiles_in_conn(
+        conn: &mut SqliteConnection,
+    ) -> Result<(), RegistryError> {
+        let builtins = daqcore::analysis::VehicleParams::with_builtin();
+        for profile in &builtins.profiles {
+            let row = VehicleProfileRow::from_profile(profile)?;
+            diesel::insert_or_ignore_into(vehicle_profiles::table)
+                .values(&row)
+                .execute(conn)?;
+            // Keep unmodified built-in profiles (`updated_at_ms == 0`) synchronized with
+            // `daq/config/vehicle_params.json` while preserving user-modified rows (`updated_at_ms > 0`).
+            diesel::update(
+                vehicle_profiles::table
+                    .filter(vehicle_profiles::id.eq(&row.id))
+                    .filter(vehicle_profiles::updated_at_ms.eq(0)),
+            )
+            .set((
+                vehicle_profiles::name.eq(&row.name),
+                vehicle_profiles::description.eq(&row.description),
+                vehicle_profiles::params_json.eq(&row.params_json),
+            ))
+            .execute(conn)?;
+        }
+        Ok(())
+    }
+
+    pub fn list_vehicle_profiles(&self) -> Result<Vec<VehicleProfile>, RegistryError> {
+        let mut conn = self.pool.get()?;
+        let rows = vehicle_profiles::table
+            .order(vehicle_profiles::id.asc())
+            .select(VehicleProfileRow::as_select())
+            .load::<VehicleProfileRow>(&mut conn)?;
+        rows.into_iter()
+            .map(VehicleProfileRow::into_profile)
+            .collect()
+    }
+
+    pub fn list_vehicle_profiles_updated_since(
+        &self,
+        since_utc_ms: i64,
+    ) -> Result<Vec<VehicleProfile>, RegistryError> {
+        let mut conn = self.pool.get()?;
+        let rows = vehicle_profiles::table
+            .filter(vehicle_profiles::updated_at_ms.ge(since_utc_ms))
+            .order((
+                vehicle_profiles::updated_at_ms.asc(),
+                vehicle_profiles::id.asc(),
+            ))
+            .select(VehicleProfileRow::as_select())
+            .load::<VehicleProfileRow>(&mut conn)?;
+        rows.into_iter()
+            .map(VehicleProfileRow::into_profile)
+            .collect()
+    }
+
+    pub fn get_vehicle_profile(&self, id: &str) -> Result<Option<VehicleProfile>, RegistryError> {
+        let mut conn = self.pool.get()?;
+        let row = vehicle_profiles::table
+            .filter(vehicle_profiles::id.eq(id.trim()))
+            .select(VehicleProfileRow::as_select())
+            .first::<VehicleProfileRow>(&mut conn)
+            .optional()?;
+        row.map(VehicleProfileRow::into_profile).transpose()
+    }
+
+    pub fn upsert_vehicle_profile(&self, profile: &VehicleProfile) -> Result<bool, RegistryError> {
+        let row = VehicleProfileRow::from_profile(profile)?;
+        if row.id.is_empty() {
+            return Ok(false);
+        }
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction::<bool, diesel::result::Error, _>(|conn| {
+            let existing = vehicle_profiles::table
+                .filter(vehicle_profiles::id.eq(&row.id))
+                .select(VehicleProfileRow::as_select())
+                .first::<VehicleProfileRow>(conn)
+                .optional()?;
+            match existing {
+                None => {
+                    diesel::insert_into(vehicle_profiles::table)
+                        .values(&row)
+                        .execute(conn)?;
+                    Ok(true)
+                }
+                Some(prev) => {
+                    if row.updated_at_ms < prev.updated_at_ms {
+                        return Ok(false);
+                    }
+                    let changed = row.name != prev.name
+                        || row.description != prev.description
+                        || row.params_json != prev.params_json
+                        || row.updated_at_ms != prev.updated_at_ms;
+                    if !changed {
+                        return Ok(false);
+                    }
+                    diesel::update(
+                        vehicle_profiles::table.filter(vehicle_profiles::id.eq(&row.id)),
+                    )
+                    .set(&row)
+                    .execute(conn)?;
                     Ok(true)
                 }
             }
