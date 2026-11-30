@@ -2291,15 +2291,6 @@ fn show_day_overview_lane(
         ui.data_mut(|data| data.remove::<i64>(drag_offset_id));
     }
 
-    // Subtle lane badge at bottom-left
-    painter.text(
-        eframe::egui::pos2(rect.left() + 4.0, rect.bottom() - 2.0),
-        eframe::egui::Align2::LEFT_BOTTOM,
-        "TIMELINE",
-        eframe::egui::FontId::monospace(8.5),
-        theme.muted_text_color(),
-    );
-
     if let Some((id, s, e)) = pending_single_click {
         router.timeline_mut().select_single_annotation(id, s, e);
     }
