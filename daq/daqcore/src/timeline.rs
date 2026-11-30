@@ -506,6 +506,15 @@ impl MasterTimeline {
                 self.end_track = Track::Frozen;
                 self.setpoint_track = Track::Frozen;
             }
+            // If playhead is already at/past the end of the track day, rewind to viewport start
+            // so clicking Play doesn't immediately pause on the very next frame.
+            if let Some((_, day_max)) = self.day_bounds_ms
+                && self.setpoint.unix_millis() >= day_max
+                && self.start.unix_millis() < day_max
+            {
+                self.setpoint = self.start;
+                self.setpoint_track = Track::Frozen;
+            }
             self.is_playing = true;
         } else {
             self.is_playing = false;
@@ -577,6 +586,50 @@ impl MasterTimeline {
         self.window_ms = next_ms
             .saturating_sub(self.start.unix_millis())
             .max(MIN_WINDOW_MS);
+        true
+    }
+
+    /// Advance the playhead within `[bound_start_ms, bound_end_ms]` (used in Comparison Mode so
+    /// playback loops cleanly across the Reference lap instead of drifting into unrelated laps
+    /// where comparison plots clamp at the end).
+    pub fn advance_playback_in_bounds(
+        &mut self,
+        real_dt_secs: f64,
+        bound_start_ms: i64,
+        bound_end_ms: i64,
+    ) -> bool {
+        if !self.is_playing
+            || !real_dt_secs.is_finite()
+            || real_dt_secs <= 0.0
+            || bound_end_ms <= bound_start_ms
+        {
+            return false;
+        }
+        if self.is_live() {
+            self.is_playing = false;
+            return false;
+        }
+
+        let delta_ms = ((real_dt_secs * self.playback_speed * 1000.0).round() as i64).max(1);
+        let cur_ms = self.setpoint.unix_millis();
+        let next_ms = if cur_ms < bound_start_ms || cur_ms >= bound_end_ms {
+            bound_start_ms
+        } else {
+            let candidate = cur_ms.saturating_add(delta_ms);
+            if candidate >= bound_end_ms {
+                bound_start_ms
+            } else {
+                candidate
+            }
+        };
+
+        self.start = time::Time::from_unix_millis(bound_start_ms);
+        self.end = time::Time::from_unix_millis(bound_end_ms);
+        self.start_track = Track::Frozen;
+        self.end_track = Track::Frozen;
+        self.window_ms = (bound_end_ms - bound_start_ms).max(MIN_WINDOW_MS);
+        self.setpoint = time::Time::from_unix_millis(next_ms);
+        self.setpoint_track = Track::Frozen;
         true
     }
 
@@ -1223,5 +1276,39 @@ mod tests {
         assert_eq!(tl.start_utc_ms(), 1_000_000);
         assert_eq!(tl.end_utc_ms(), 1_600_000);
         assert_eq!(tl.window_ms(), 600_000);
+    }
+
+    #[test]
+    fn playback_rewinds_from_day_end_and_loops_inside_comparison_bounds() {
+        let mut tl =
+            MasterTimeline::live(time::Time::from_unix_millis(1_010_000), 10.0).expect("timeline");
+        tl.set_day_bounds_ms(Some((1_000_000, 1_010_000)));
+        tl.snap_to_range_ms(1_000_000, 1_010_000);
+        tl.set_setpoint(time::Time::from_unix_millis(1_010_000));
+
+        // Clicking Play when already at day_max should rewind to viewport start instead of stopping
+        tl.set_playing(true);
+        assert!(tl.is_playing());
+        assert_eq!(tl.setpoint_utc_ms(), 1_000_000);
+        assert!(tl.advance_playback(0.5));
+        assert_eq!(tl.setpoint_utc_ms(), 1_000_500);
+
+        // In Comparison Mode bounds [1_000_000, 1_005_000], an out-of-bounds playhead (e.g. Lap 13)
+        // snaps back to bound_start and loops cleanly when reaching bound_end.
+        tl.snap_to_range_ms(1_050_000, 1_060_000);
+        tl.set_setpoint(time::Time::from_unix_millis(1_055_000));
+        tl.set_playing(true);
+        assert!(tl.advance_playback_in_bounds(0.5, 1_000_000, 1_005_000));
+        assert_eq!(tl.start_utc_ms(), 1_000_000);
+        assert_eq!(tl.end_utc_ms(), 1_005_000);
+        assert_eq!(tl.setpoint_utc_ms(), 1_000_000);
+
+        assert!(tl.advance_playback_in_bounds(4.0, 1_000_000, 1_005_000));
+        assert_eq!(tl.setpoint_utc_ms(), 1_004_000);
+
+        // Passing bound_end loops back to bound_start without pausing
+        assert!(tl.advance_playback_in_bounds(2.0, 1_000_000, 1_005_000));
+        assert!(tl.is_playing());
+        assert_eq!(tl.setpoint_utc_ms(), 1_000_000);
     }
 }

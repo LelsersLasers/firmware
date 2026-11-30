@@ -681,7 +681,7 @@ pub fn show(
 ) {
     let dt_secs = ctx.input(|i| i.stable_dt as f64).clamp(0.0, 0.25);
     if app.router.timeline().is_playing() {
-        app.router.timeline_mut().advance_playback(dt_secs);
+        app.router.advance_playback(dt_secs);
         ctx.request_repaint();
     }
 
@@ -1094,7 +1094,7 @@ fn show_transport_bar(
         .on_hover_text("Play / pause playhead scrub (Space)");
     paint_play_icon(&row_ui, play_resp.rect, is_playing, theme.text_color());
     if play_resp.clicked() {
-        router.timeline_mut().toggle_playing();
+        router.toggle_playback();
     }
 
     if row_ui

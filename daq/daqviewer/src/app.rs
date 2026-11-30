@@ -489,7 +489,7 @@ impl ViewerState {
                 platform.save_settings(self);
             }
             action::AppAction::TogglePlayback => {
-                self.router.timeline_mut().toggle_playing();
+                self.router.toggle_playback();
             }
             action::AppAction::StepPlayhead { direction, fine } => {
                 let tl = self.router.timeline_mut();
