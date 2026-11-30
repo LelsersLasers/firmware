@@ -75,6 +75,10 @@ mod wasm_entry {
             let _ = web_sys::Url::revoke_object_url(&url);
         }
 
+        fn is_secure_context(&self) -> bool {
+            web_sys::window().is_some_and(|w| w.is_secure_context())
+        }
+
         fn copy_text_fallback(&self, text: &str) -> bool {
             let Some(window) = web_sys::window() else {
                 return false;

@@ -61,8 +61,18 @@ pub trait ViewerPlatform {
     fn poll_platform(&mut self, _state: &mut ViewerState, _ctx: &eframe::egui::Context) {}
 
     /// Called at the end of each UI frame after all widgets have emitted `egui` output commands
-    /// (e.g. `OutputCommand::CopyText`), allowing web platforms to apply insecure-context fallbacks.
-    fn on_frame_end(&mut self, _ctx: &eframe::egui::Context) {}
+    /// (e.g. `OutputCommand::CopyText`). Returns `Some(text)` when the platform cannot rely on
+    /// programmatic clipboard access (e.g. plain HTTP / bare IP web deployments) so the viewer
+    /// opens a manual `Ctrl+C` / Download fallback dialog.
+    fn on_frame_end(&mut self, _ctx: &eframe::egui::Context) -> Option<String> {
+        None
+    }
+
+    /// Trigger a direct browser/file download for text content (SVG, CSV, JSON, etc.).
+    /// Returns `true` if the platform supports direct downloads.
+    fn download_text_file(&mut self, _filename: &str, _mime_type: &str, _content: &str) -> bool {
+        false
+    }
 
     fn show_hardware_settings_ui(
         &mut self,
@@ -200,6 +210,39 @@ pub trait ViewerPlatform {
     }
 }
 
+/// Fallback dialog state shown when programmatic clipboard copy is unavailable (e.g. plain HTTP
+/// / bare IP web deployments where `navigator.clipboard` is blocked by the browser).
+#[derive(Debug, Clone)]
+pub struct ClipboardFallbackState {
+    pub text: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub needs_select_all: bool,
+    pub downloaded_notice: Option<String>,
+}
+
+impl ClipboardFallbackState {
+    pub fn from_text(text: String) -> Self {
+        let trimmed = text.trim_start();
+        let (filename, mime_type) = if trimmed.starts_with("<svg") || trimmed.starts_with("<?xml") {
+            ("plot_snapshot.svg", "image/svg+xml")
+        } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            ("export.json", "application/json")
+        } else if text.contains('\n') && text.lines().next().is_some_and(|h| h.contains(',')) {
+            ("table_export.csv", "text/csv;charset=utf-8")
+        } else {
+            ("copied_text.txt", "text/plain;charset=utf-8")
+        };
+        Self {
+            text,
+            filename: filename.to_owned(),
+            mime_type: mime_type.to_owned(),
+            needs_select_all: true,
+            downloaded_notice: None,
+        }
+    }
+}
+
 /// Default no-op [`ViewerPlatform`] implementation used in headless unit tests.
 #[derive(Default)]
 pub struct NoopViewerPlatform;
@@ -238,6 +281,7 @@ pub struct ViewerState {
     pub workspace_presets: workspace_io::WorkspacePresetRegistry,
     pub workspace_view_modal: workspace_io::WorkspaceViewModalState,
     pub export_modal: ui::export_modal::ExportModalState,
+    pub clipboard_fallback: Option<ClipboardFallbackState>,
     pub history: history::WorkspaceHistory,
     frame_times: VecDeque<web_time::Instant>,
     pub fps: f32,
@@ -286,6 +330,7 @@ impl ViewerState {
             workspace_presets: workspace_io::WorkspacePresetRegistry::with_builtin(),
             workspace_view_modal: workspace_io::WorkspaceViewModalState::default(),
             export_modal: ui::export_modal::ExportModalState::default(),
+            clipboard_fallback: None,
             history: history::WorkspaceHistory::new(),
             frame_times: VecDeque::with_capacity(256),
             fps: 60.0,
@@ -956,6 +1001,7 @@ impl ViewerState {
             platform.on_workspace_changed(self);
         }
         self.export_modal.show(ctx, &mut self.router, platform);
+        self.show_clipboard_fallback_modal(ctx, platform);
         for action in mem::take(&mut self.action_queue) {
             self.handle_action(action, platform, ctx);
         }
@@ -965,8 +1011,95 @@ impl ViewerState {
             self.active_workspace_tab.clone(),
             ctx,
         );
-        platform.on_frame_end(ctx);
+        if let Some(text) = platform.on_frame_end(ctx) {
+            let already_showing = self
+                .clipboard_fallback
+                .as_ref()
+                .is_some_and(|f| f.text == text);
+            if !already_showing {
+                self.clipboard_fallback = Some(ClipboardFallbackState::from_text(text));
+            }
+        }
         ctx.request_repaint();
+    }
+
+    fn show_clipboard_fallback_modal(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        platform: &mut dyn ViewerPlatform,
+    ) {
+        let Some(state) = self.clipboard_fallback.as_mut() else {
+            return;
+        };
+        let mut open = true;
+        if ctx.input(|i| i.key_pressed(eframe::egui::Key::Escape)) {
+            open = false;
+        }
+        eframe::egui::Window::new("Copy or Download")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(480.0)
+            .anchor(eframe::egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(
+                    eframe::egui::RichText::new(
+                        "Browser clipboard is restricted over plain HTTP. Press Ctrl+C / Cmd+C below or download as a file.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                ui.add_space(6.0);
+                let mut preview = state.text.clone();
+                let output = eframe::egui::ScrollArea::vertical()
+                    .max_height(220.0)
+                    .show(ui, |ui| {
+                        eframe::egui::TextEdit::multiline(&mut preview)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(8)
+                            .show(ui)
+                    })
+                    .inner;
+                if state.needs_select_all {
+                    output.response.request_focus();
+                    let mut edit_state = output.state;
+                    let len = state.text.chars().count();
+                    edit_state
+                        .cursor
+                        .set_char_range(Some(eframe::egui::text::CCursorRange::two(
+                            eframe::egui::text::CCursor::new(0),
+                            eframe::egui::text::CCursor::new(len),
+                        )));
+                    edit_state.store(ctx, output.response.id);
+                    state.needs_select_all = false;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(format!("Download {}", state.filename))
+                        .clicked()
+                        && platform.download_text_file(
+                            &state.filename,
+                            &state.mime_type,
+                            &state.text,
+                        )
+                    {
+                        state.downloaded_notice =
+                            Some(format!("Downloaded {}", state.filename));
+                    }
+                    if let Some(notice) = &state.downloaded_notice {
+                        ui.label(
+                            eframe::egui::RichText::new(notice)
+                                .small()
+                                .color(eframe::egui::Color32::from_rgb(34, 197, 94)),
+                        );
+                    }
+                });
+            });
+        if !open {
+            self.clipboard_fallback = None;
+        }
     }
 }
 

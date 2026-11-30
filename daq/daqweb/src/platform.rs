@@ -41,9 +41,13 @@ pub trait BrowserEnv: Send + Sync {
     /// Trigger a browser file download (`Blob` + `<a download="filename">`).
     fn trigger_file_download(&self, filename: &str, mime_type: &str, bytes: &[u8]);
 
-    /// Copy `text` to the clipboard using a non-secure-context fallback (e.g. off-screen
-    /// `<textarea>` + `document.execCommand("copy")`) when served over plain HTTP / bare IP
-    /// where `navigator.clipboard` is unavailable. Returns `true` if handled.
+    /// Whether the page is running in a browser secure context (HTTPS or localhost) where
+    /// `navigator.clipboard.writeText` is permitted.
+    fn is_secure_context(&self) -> bool {
+        true
+    }
+
+    /// Best-effort synchronous clipboard fallback for plain HTTP / bare IP deployments.
     fn copy_text_fallback(&self, _text: &str) -> bool {
         false
     }
@@ -61,6 +65,7 @@ pub struct RecordedDownload {
 struct MemoryBrowserState {
     origin: String,
     pathname: String,
+    secure_context: bool,
     storage: BTreeMap<String, String>,
     downloads: Vec<RecordedDownload>,
     copied_texts: Vec<String>,
@@ -80,10 +85,15 @@ impl Default for MemoryBrowserEnv {
 
 impl MemoryBrowserEnv {
     pub fn new(origin: impl Into<String>, pathname: impl Into<String>) -> Self {
+        let origin_str = origin.into();
+        let secure_context = origin_str.starts_with("https://")
+            || origin_str.contains("localhost")
+            || origin_str.contains("127.0.0.1");
         Self {
             inner: Arc::new(Mutex::new(MemoryBrowserState {
-                origin: origin.into(),
+                origin: origin_str,
                 pathname: pathname.into(),
+                secure_context,
                 storage: BTreeMap::new(),
                 downloads: Vec::new(),
                 copied_texts: Vec::new(),
@@ -154,6 +164,10 @@ impl BrowserEnv for MemoryBrowserEnv {
                 bytes: bytes.to_vec(),
             });
         }
+    }
+
+    fn is_secure_context(&self) -> bool {
+        self.inner.lock().map(|g| g.secure_context).unwrap_or(false)
     }
 
     fn copy_text_fallback(&self, text: &str) -> bool {
@@ -364,19 +378,29 @@ impl<B: BrowserEnv> ViewerPlatform for WebPlatform<B> {
         }
     }
 
-    fn on_frame_end(&mut self, ctx: &eframe::egui::Context) {
-        let copied: Vec<String> = ctx.output(|o| {
-            o.commands
-                .iter()
-                .filter_map(|cmd| match cmd {
-                    eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
-        for text in copied {
-            let _ = self.browser.copy_text_fallback(&text);
+    fn on_frame_end(&mut self, ctx: &eframe::egui::Context) -> Option<String> {
+        if self.browser.is_secure_context() {
+            return None;
         }
+        let copied: Option<String> = ctx.output(|o| {
+            o.commands.iter().rev().find_map(|cmd| match cmd {
+                eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+        });
+        if let Some(text) = copied {
+            // Best-effort legacy copy, AND always return `Some(text)` so the user gets a
+            // guaranteed manual Ctrl+C / Download fallback modal on plain HTTP / bare IP.
+            let _ = self.browser.copy_text_fallback(&text);
+            return Some(text);
+        }
+        None
+    }
+
+    fn download_text_file(&mut self, filename: &str, mime_type: &str, content: &str) -> bool {
+        self.browser
+            .trigger_file_download(filename, mime_type, content.as_bytes());
+        true
     }
 
     fn show_hardware_settings_ui(
