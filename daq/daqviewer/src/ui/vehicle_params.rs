@@ -47,7 +47,9 @@ pub fn show_vehicle_params_section(
 
     let mut next_profile: Option<String> = None;
     let mut reset_profile = false;
-    let mut edited_params: Vec<(String, f64)> = Vec::new();
+    let mut preview_params: Vec<(String, f64)> = Vec::new();
+    let mut committed_params: Vec<(String, f64)> = Vec::new();
+    let mut sync_profile = false;
 
     ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new("Profile:").small());
@@ -99,15 +101,19 @@ pub fn show_vehicle_params_section(
                                 egui::Label::new(egui::RichText::new(&unit).small().weak())
                                     .truncate(),
                             );
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut value)
-                                        .speed(speed)
-                                        .max_decimals(4),
-                                )
-                                .changed()
-                            {
-                                edited_params.push((key.clone(), value));
+                            let resp = ui.add(
+                                egui::DragValue::new(&mut value)
+                                    .speed(speed)
+                                    .max_decimals(4),
+                            );
+                            if resp.changed() {
+                                if resp.dragged() {
+                                    preview_params.push((key.clone(), value));
+                                } else {
+                                    committed_params.push((key.clone(), value));
+                                }
+                            } else if resp.drag_stopped() {
+                                sync_profile = true;
                             }
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
@@ -131,8 +137,14 @@ pub fn show_vehicle_params_section(
     if reset_profile {
         router.reset_active_vehicle_profile();
     }
-    for (key, value) in edited_params {
+    for (key, value) in preview_params {
+        router.formula_engine_mut().set_vehicle_param(&key, value);
+    }
+    for (key, value) in committed_params {
         router.set_vehicle_param(&key, value);
+    }
+    if sync_profile {
+        router.sync_active_vehicle_profile();
     }
 }
 

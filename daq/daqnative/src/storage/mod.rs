@@ -9,9 +9,10 @@ pub use cloud_sync::{
     AnnotationPatchRequest, AnnotationUpsertPayload, AssetUploadResponse, CHECKSUM_HEADER,
     CatalogResponse, CloudSyncCommand, CloudSyncEvent, CloudSyncHandle, CloudSyncStatus,
     CloudSyncSummary, CloudWsMessage, DerivedSignalUpsertPayload, RANGE_CHECKSUM_HEADER,
-    compute_file_sha256_hex, compute_sha256_hex, download_file_resumable, http_base_to_ws_url,
-    is_safe_path_segment, normalize_http_base_url, sync_store_with_cloud_blocking,
-    sync_store_with_cloud_blocking_with_token, upload_file_verified,
+    VehicleProfileUpsertPayload, compute_file_sha256_hex, compute_sha256_hex,
+    download_file_resumable, http_base_to_ws_url, is_safe_path_segment, normalize_http_base_url,
+    sync_store_with_cloud_blocking, sync_store_with_cloud_blocking_with_token,
+    upload_file_verified,
 };
 
 pub use native_backend::{
@@ -32,7 +33,7 @@ pub use partition_writer::{
 };
 pub use registry::{
     Annotation, DerivedSignalDef, LOCAL_REGISTRY_FILENAME, RawAssetRecord, RegisteredPartition,
-    Registry, RegistryError, TrackDay,
+    Registry, RegistryError, TrackDay, VehicleProfile,
 };
 
 pub use daqcore::storage::{InMemoryCatalog, SignalId, format_signal_id};

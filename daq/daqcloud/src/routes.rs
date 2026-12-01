@@ -12,14 +12,14 @@ use axum::{
 };
 use base64::Engine as _;
 use daqcore::{
-    analysis::{DerivedSignalDef, Expr},
+    analysis::{DerivedSignalDef, Expr, VehicleProfile},
     export::{DatasetExportRequest, ExportFormat},
     router::{Resolution, TileKey, wire::encode_tile_payload},
     storage::{
         Annotation, AnnotationPatchRequest, AnnotationUpsertPayload, AssetUploadResponse,
         CHECKSUM_HEADER, CatalogResponse, CloudStatsResponse, CloudWsMessage,
-        DerivedSignalUpsertPayload, PartitionManifest, RANGE_CHECKSUM_HEADER, compute_sha256_hex,
-        is_safe_path_segment,
+        DerivedSignalUpsertPayload, PartitionManifest, RANGE_CHECKSUM_HEADER,
+        VehicleProfileUpsertPayload, compute_sha256_hex, is_safe_path_segment,
     },
     time::Time,
 };
@@ -87,6 +87,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/v1/derived-signals/{id}",
             axum::routing::delete(delete_derived_signal_id_handler),
         )
+        .route(
+            "/api/v1/vehicle-params",
+            get(get_vehicle_params_handler).post(post_vehicle_params_handler),
+        )
         .route("/api/v1/ws", get(ws_upgrade_handler))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -143,6 +147,12 @@ fn classify_endpoint(method: &axum::http::Method, path: &str) -> (&'static str, 
         return match *method {
             axum::http::Method::GET => ("GET /api/v1/derived-signals", true),
             _ => ("WRITE /api/v1/derived-signals", true),
+        };
+    }
+    if path.starts_with("/api/v1/vehicle-params") {
+        return match *method {
+            axum::http::Method::GET => ("GET /api/v1/vehicle-params", true),
+            _ => ("WRITE /api/v1/vehicle-params", true),
         };
     }
     if path == "/"
@@ -474,11 +484,16 @@ async fn get_catalog_handler(State(state): State<AppState>, req_headers: HeaderM
             Ok(v) => v,
             Err(e) => return internal_registry_err(e).into_response(),
         };
+        let vehicle_profiles = match state.registry.list_vehicle_profiles() {
+            Ok(v) => v,
+            Err(e) => return internal_registry_err(e).into_response(),
+        };
         let catalog = CatalogResponse {
             track_days,
             partitions,
             annotations,
             derived_signals,
+            vehicle_profiles,
         };
         let bytes = match serde_json::to_vec(&catalog) {
             Ok(b) => gzip_compress_bytes(&b),
@@ -848,6 +863,7 @@ async fn post_export_handler(
         .registry
         .list_derived_signals(true)
         .unwrap_or_default();
+    let cloud_vehicle_profiles = state.registry.list_vehicle_profiles().unwrap_or_default();
     let export_res = tokio::task::spawn_blocking(move || {
         let mut router = daqcore::router::VirtualTimelineRouter::open_store(
             &store_dir,
@@ -859,6 +875,11 @@ async fn post_export_handler(
             let _ = router
                 .formula_engine_mut()
                 .apply_synced_defs(&cloud_derived);
+        }
+        if !cloud_vehicle_profiles.is_empty() {
+            let _ = router
+                .formula_engine_mut()
+                .apply_synced_vehicle_profiles(&cloud_vehicle_profiles);
         }
         if !req.custom_formulas.is_empty() {
             router
@@ -1846,6 +1867,77 @@ fn soft_delete_derived_signal_and_broadcast(
     Ok(Json(stored))
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+struct VehicleParamsQuery {
+    #[serde(default)]
+    since_utc_ms: Option<i64>,
+}
+
+async fn get_vehicle_params_handler(
+    State(state): State<AppState>,
+    Query(query): Query<VehicleParamsQuery>,
+) -> Result<Json<Vec<VehicleProfile>>, (StatusCode, String)> {
+    let list = if let Some(since_ms) = query.since_utc_ms {
+        state
+            .registry
+            .list_vehicle_profiles_updated_since(since_ms)
+            .map_err(internal_registry_err)?
+    } else {
+        state
+            .registry
+            .list_vehicle_profiles()
+            .map_err(internal_registry_err)?
+    };
+    Ok(Json(list))
+}
+
+async fn post_vehicle_params_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<VehicleProfileUpsertPayload>,
+) -> Result<Json<Vec<VehicleProfile>>, (StatusCode, String)> {
+    let incoming = payload.into_vec();
+    let mut stored_list = Vec::with_capacity(incoming.len());
+    let now_ms = Time::now().unix_millis();
+
+    for mut profile in incoming {
+        profile.id = profile.id.trim().to_owned();
+        if profile.id.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Vehicle profile ID must not be empty".to_owned(),
+            ));
+        }
+        if profile.updated_at_ms <= 0 {
+            let prev_ts = state
+                .registry
+                .get_vehicle_profile(&profile.id)
+                .ok()
+                .flatten()
+                .map_or(0, |p| p.updated_at_ms);
+            profile.updated_at_ms = now_ms.max(prev_ts.saturating_add(1));
+        }
+
+        let changed = state
+            .registry
+            .upsert_vehicle_profile(&profile)
+            .map_err(internal_registry_err)?;
+        let stored = state
+            .registry
+            .get_vehicle_profile(&profile.id)
+            .map_err(internal_registry_err)?
+            .unwrap_or(profile);
+        if changed {
+            let _ = state.ws_tx.send(CloudWsMessage::VehicleProfileUpdated {
+                profile: stored.clone(),
+            });
+        }
+        stored_list.push(stored);
+    }
+    state.invalidate_catalog_cache();
+
+    Ok(Json(stored_list))
+}
+
 async fn ws_upgrade_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -1935,6 +2027,22 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState) {
                                         if let Ok(Some(stored)) = state.registry.get_derived_signal(&id) {
                                             let _ = state.ws_tx.send(CloudWsMessage::DerivedSignalUpdated {
                                                 signal: stored,
+                                            });
+                                        }
+                                    }
+                                }
+                                CloudWsMessage::VehicleProfileUpdated { mut profile } => {
+                                    profile.id = profile.id.trim().to_owned();
+                                    if !profile.id.is_empty() {
+                                        if profile.updated_at_ms <= 0 {
+                                            profile.updated_at_ms = Time::now().unix_millis();
+                                        }
+                                        if state.registry.upsert_vehicle_profile(&profile).unwrap_or(false)
+                                            && let Ok(Some(stored)) = state.registry.get_vehicle_profile(&profile.id)
+                                        {
+                                            state.invalidate_catalog_cache();
+                                            let _ = state.ws_tx.send(CloudWsMessage::VehicleProfileUpdated {
+                                                profile: stored,
                                             });
                                         }
                                     }
@@ -2501,6 +2609,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(hdr_del.status(), StatusCode::OK);
+
+        // 6b. Vehicle params GET is public; POST requires write token
+        let vp_get = client
+            .get(format!("{base_url}/api/v1/vehicle-params"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_get.status(), StatusCode::OK);
+        let mut profiles: Vec<VehicleProfile> = vp_get.json().await.unwrap();
+        assert!(!profiles.is_empty());
+        let mut edited_profile = profiles.remove(0);
+        if let Some(mass) = edited_profile.params.get_mut("mass_kg") {
+            mass.value += 12.5;
+        }
+        edited_profile.updated_at_ms = 500;
+
+        let vp_unauth = client
+            .post(format!("{base_url}/api/v1/vehicle-params"))
+            .json(&VehicleProfileUpsertPayload::Single(Box::new(
+                edited_profile.clone(),
+            )))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let vp_auth = client
+            .post(format!("{base_url}/api/v1/vehicle-params"))
+            .header(header::AUTHORIZATION, "Bearer per-secret-token-2026")
+            .json(&VehicleProfileUpsertPayload::Single(Box::new(
+                edited_profile.clone(),
+            )))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_auth.status(), StatusCode::OK);
 
         // 7. Tailscale peer IP is automatically authorized without any token header
         let empty_headers = HeaderMap::new();

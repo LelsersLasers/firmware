@@ -159,6 +159,10 @@ impl FormulaEngine {
         self.vehicle_params.reset_active_to_builtin()
     }
 
+    pub fn apply_synced_vehicle_profiles(&mut self, profiles: &[VehicleProfile]) -> bool {
+        self.vehicle_params.apply_synced_profiles(profiles)
+    }
+
     pub fn contains(&self, id: &str) -> bool {
         self.index_by_id.contains_key(id.trim())
     }

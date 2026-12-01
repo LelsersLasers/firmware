@@ -1,6 +1,6 @@
 //! Portable storage, manifest, annotation, and cloud sync protocol types.
 
-pub use crate::analysis::DerivedSignalDef;
+pub use crate::analysis::{DerivedSignalDef, VehicleProfile};
 pub use crate::log_parse::auto_annotate::{Annotation, FaultSeverity};
 use crate::log_parse::{correlate, parse};
 use sha2::Digest as _;
@@ -155,6 +155,8 @@ pub struct CatalogResponse {
     pub annotations: Vec<Annotation>,
     #[serde(default)]
     pub derived_signals: Vec<DerivedSignalDef>,
+    #[serde(default)]
+    pub vehicle_profiles: Vec<VehicleProfile>,
 }
 
 /// Metadata payload returned by `PUT /api/v1/partitions/{partition_id}/{filename}`.
@@ -178,6 +180,23 @@ impl DerivedSignalUpsertPayload {
     pub fn into_vec(self) -> Vec<DerivedSignalDef> {
         match self {
             Self::Single(def) => vec![*def],
+            Self::Batch(list) => list,
+        }
+    }
+}
+
+/// Flexible request payload for `POST /api/v1/vehicle-params`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum VehicleProfileUpsertPayload {
+    Single(Box<VehicleProfile>),
+    Batch(Vec<VehicleProfile>),
+}
+
+impl VehicleProfileUpsertPayload {
+    pub fn into_vec(self) -> Vec<VehicleProfile> {
+        match self {
+            Self::Single(profile) => vec![*profile],
             Self::Batch(list) => list,
         }
     }
@@ -290,6 +309,9 @@ pub enum CloudWsMessage {
     DerivedSignalDeleted {
         id: String,
         updated_at_ms: i64,
+    },
+    VehicleProfileUpdated {
+        profile: VehicleProfile,
     },
     Ping {
         utc_ms: i64,
@@ -414,6 +436,9 @@ pub enum CloudSyncCommand {
     DeleteDerivedSignal {
         id: String,
         updated_at_ms: i64,
+    },
+    PushVehicleProfile {
+        profile: VehicleProfile,
     },
     SetActiveTrackDay {
         track_day_id: Option<String>,
@@ -625,6 +650,7 @@ pub enum CloudSyncEvent {
     },
     AnnotationsUpdated,
     DerivedSignalsUpdated,
+    VehicleProfilesUpdated,
     Error(String),
 }
 
@@ -648,6 +674,7 @@ pub struct InMemoryCatalog {
     partitions: BTreeMap<String, RegisteredPartition>,
     annotations: BTreeMap<String, Annotation>,
     derived_signals: BTreeMap<String, DerivedSignalDef>,
+    vehicle_profiles: BTreeMap<String, VehicleProfile>,
 }
 
 impl Default for InMemoryCatalog {
@@ -656,11 +683,16 @@ impl Default for InMemoryCatalog {
         for def in crate::analysis::FormulaEngine::builtin_defs() {
             derived_signals.insert(def.id.clone(), def);
         }
+        let mut vehicle_profiles = BTreeMap::new();
+        for profile in crate::analysis::VehicleParams::with_builtin().profiles {
+            vehicle_profiles.insert(profile.id.clone(), profile);
+        }
         Self {
             track_days: BTreeMap::new(),
             partitions: BTreeMap::new(),
             annotations: BTreeMap::new(),
             derived_signals,
+            vehicle_profiles,
         }
     }
 }
@@ -926,6 +958,29 @@ impl InMemoryCatalog {
             .collect()
     }
 
+    pub fn upsert_vehicle_profile(&mut self, profile: &VehicleProfile) -> bool {
+        let id = profile.id.trim();
+        if id.is_empty() {
+            return false;
+        }
+        if let Some(prev) = self.vehicle_profiles.get(id)
+            && profile.updated_at_ms < prev.updated_at_ms
+        {
+            return false;
+        }
+        let mut clean = profile.clone();
+        clean.id = id.to_owned();
+        if clean.name.trim().is_empty() {
+            clean.name = clean.id.clone();
+        }
+        self.vehicle_profiles.insert(clean.id.clone(), clean);
+        true
+    }
+
+    pub fn query_vehicle_profiles(&self) -> Vec<VehicleProfile> {
+        self.vehicle_profiles.values().cloned().collect()
+    }
+
     pub fn replace_from_catalog(&mut self, catalog: CatalogResponse) {
         for day in &catalog.track_days {
             self.upsert_track_day(day);
@@ -942,6 +997,9 @@ impl InMemoryCatalog {
         }
         for sig in &catalog.derived_signals {
             self.upsert_derived_signal(sig);
+        }
+        for profile in &catalog.vehicle_profiles {
+            self.upsert_vehicle_profile(profile);
         }
         let day_ids: Vec<String> = self.track_days.keys().cloned().collect();
         for day_id in day_ids {

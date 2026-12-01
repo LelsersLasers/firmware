@@ -41,6 +41,8 @@ pub struct VehicleProfile {
     pub description: String,
     #[serde(default)]
     pub params: BTreeMap<String, VehicleParamEntry>,
+    #[serde(default)]
+    pub updated_at_ms: i64,
 }
 
 /// Complete vehicle parameter registry supporting multiple car profiles and live overrides.
@@ -169,14 +171,49 @@ impl VehicleParams {
             return false;
         };
         if let Some(slot) = self.profiles.iter_mut().find(|p| p.id == active_id) {
-            if *slot == default_profile {
+            if slot.params == default_profile.params
+                && slot.name == default_profile.name
+                && slot.description == default_profile.description
+            {
                 return false;
             }
+            let prev_ts = slot.updated_at_ms;
             *slot = default_profile;
+            slot.updated_at_ms = prev_ts;
             true
         } else {
             false
         }
+    }
+
+    /// Merge synced [`VehicleProfile`] records using Last-Write-Wins (`updated_at_ms`).
+    /// Returns `true` if any profile changed.
+    pub fn apply_synced_profiles(&mut self, incoming: &[VehicleProfile]) -> bool {
+        let mut changed = false;
+        for prof in incoming {
+            let id = prof.id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self.profiles.iter_mut().find(|p| p.id == id) {
+                if prof.updated_at_ms > existing.updated_at_ms
+                    || (prof.updated_at_ms == existing.updated_at_ms
+                        && prof.updated_at_ms > 0
+                        && existing.params != prof.params)
+                {
+                    let mut clean = prof.clone();
+                    clean.id = id.to_owned();
+                    *existing = clean;
+                    changed = true;
+                }
+            } else {
+                let mut clean = prof.clone();
+                clean.id = id.to_owned();
+                self.profiles.push(clean);
+                changed = true;
+            }
+        }
+        changed
     }
 }
 

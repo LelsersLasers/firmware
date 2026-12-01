@@ -23,7 +23,7 @@ pub use wire::{
 use crate::{
     analysis::{
         AnalysisError, DerivedSignalDef, DistanceSeries, Expr, FormulaEngine, TargetGrid,
-        canonicalize_signal_ref, map_series_to_distance,
+        VehicleProfile, canonicalize_signal_ref, map_series_to_distance,
     },
     frame::ParsedFrame,
     storage::{
@@ -46,6 +46,7 @@ pub struct CloudPollOutcome {
     pub reload_partitions: bool,
     pub invalidate_annotations: bool,
     pub reload_derived_signals: bool,
+    pub reload_vehicle_profiles: bool,
 }
 
 /// Platform-agnostic storage, metadata registry, and cloud synchronization backend
@@ -121,6 +122,14 @@ pub trait RouterBackend: Send {
         _id: &str,
         _updated_at_ms: i64,
     ) -> Result<bool, RouterError> {
+        Ok(false)
+    }
+
+    fn query_all_vehicle_profiles(&self) -> Result<Vec<VehicleProfile>, RouterError> {
+        Ok(Vec::new())
+    }
+
+    fn upsert_vehicle_profile(&mut self, _profile: &VehicleProfile) -> Result<bool, RouterError> {
         Ok(false)
     }
 
@@ -286,6 +295,14 @@ impl RouterBackend for InMemoryRouterBackend {
         updated_at_ms: i64,
     ) -> Result<bool, RouterError> {
         Ok(self.catalog.soft_delete_derived_signal(id, updated_at_ms))
+    }
+
+    fn query_all_vehicle_profiles(&self) -> Result<Vec<VehicleProfile>, RouterError> {
+        Ok(self.catalog.query_vehicle_profiles())
+    }
+
+    fn upsert_vehicle_profile(&mut self, profile: &VehicleProfile) -> Result<bool, RouterError> {
+        Ok(self.catalog.upsert_vehicle_profile(profile))
     }
 }
 
@@ -488,6 +505,7 @@ impl VirtualTimelineRouter {
 
         self.partitions = all_partitions;
         self.reload_derived_signals();
+        self.reload_vehicle_profiles();
         Ok(newly_preloaded)
     }
 
@@ -500,6 +518,21 @@ impl VirtualTimelineRouter {
             return false;
         }
         let changed = self.formula_engine.apply_synced_defs(&defs);
+        if changed {
+            self.router_revision = self.router_revision.wrapping_add(1);
+        }
+        changed
+    }
+
+    /// Synchronize `self.formula_engine`'s vehicle profiles with the backend's persisted/synced records.
+    pub fn reload_vehicle_profiles(&mut self) -> bool {
+        let Ok(profiles) = self.backend.query_all_vehicle_profiles() else {
+            return false;
+        };
+        if profiles.is_empty() {
+            return false;
+        }
+        let changed = self.formula_engine.apply_synced_vehicle_profiles(&profiles);
         if changed {
             self.router_revision = self.router_revision.wrapping_add(1);
         }
@@ -648,6 +681,9 @@ impl VirtualTimelineRouter {
             if outcome.reload_derived_signals {
                 self.reload_derived_signals();
             }
+            if outcome.reload_vehicle_profiles {
+                self.reload_vehicle_profiles();
+            }
         }
 
         if self.timeline.window_ms() <= OVERVIEW_1HZ_THRESHOLD_MS {
@@ -783,9 +819,25 @@ impl VirtualTimelineRouter {
         &mut self.formula_engine
     }
 
+    fn persist_active_vehicle_profile(&mut self, prev_ts: i64) {
+        let now_ms = Time::now().unix_millis();
+        let profile = self.formula_engine.vehicle_params_mut().active_mut();
+        profile.updated_at_ms = now_ms.max(prev_ts.saturating_add(1));
+        let snapshot = profile.clone();
+        let _ = self.backend.upsert_vehicle_profile(&snapshot);
+        self.router_revision = self.router_revision.wrapping_add(1);
+    }
+
+    /// Stamp and persist/sync the active vehicle profile to the backend and cloud.
+    pub fn sync_active_vehicle_profile(&mut self) {
+        let prev_ts = self.formula_engine.vehicle_params().active().updated_at_ms;
+        self.persist_active_vehicle_profile(prev_ts);
+    }
+
     pub fn set_vehicle_param(&mut self, key_or_ref: &str, value: f64) -> bool {
+        let prev_ts = self.formula_engine.vehicle_params().active().updated_at_ms;
         if self.formula_engine.set_vehicle_param(key_or_ref, value) {
-            self.router_revision = self.router_revision.wrapping_add(1);
+            self.persist_active_vehicle_profile(prev_ts);
             true
         } else {
             false
@@ -802,8 +854,9 @@ impl VirtualTimelineRouter {
     }
 
     pub fn reset_active_vehicle_profile(&mut self) -> bool {
+        let prev_ts = self.formula_engine.vehicle_params().active().updated_at_ms;
         if self.formula_engine.reset_active_vehicle_profile() {
-            self.router_revision = self.router_revision.wrapping_add(1);
+            self.persist_active_vehicle_profile(prev_ts);
             true
         } else {
             false
