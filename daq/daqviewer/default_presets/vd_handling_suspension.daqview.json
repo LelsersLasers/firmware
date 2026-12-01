@@ -1,0 +1,268 @@
+{
+  "id": "vd_handling_suspension",
+  "schema_version": 1,
+  "name": "Vehicle Dynamics — Handling, Suspension & G-G",
+  "description": "Core Vehicle Dynamics workspace: G-G Diagram, Yaw/Steer/Fy-Fz handling scatters, Ride & Roll vs Time, High/Low-Speed Damper Velocities, 4-Band Damper Velocity Histograms, and GPS Track Maps.",
+  "custom_formulas": [],
+  "layout": {
+    "type": "linear",
+    "dir": "horizontal",
+    "shares": [0.58, 0.42],
+    "children": [
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.52, 0.48],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "G-G Diagram (Ax vs Ay vs Vx)",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "IMU_acceleration.X_axis",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": true,
+                "show_g_rings": true,
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Yaw Rate vs Ay",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "IMU_angular_rate.Z_axis",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Yaw Rate vs Steering Angle",
+                "x_signal": "LWS_Standard.LWS_ANGLE",
+                "y_signal": "IMU_angular_rate.Z_axis",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Steering Angle vs Ay",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "LWS_Standard.LWS_ANGLE",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear"
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Steering Angle vs Velocity",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "LWS_Standard.LWS_ANGLE",
+                "z_color_signal": "IMU_acceleration.Y_axis",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Steering Angle vs Fz (FL)",
+                "x_signal": "vd.fz_fl_n",
+                "y_signal": "LWS_Standard.LWS_ANGLE",
+                "z_color_signal": "IMU_acceleration.Y_axis",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Fy/Fz (Mu Lat) vs Velocity",
+                "x_signal": "vd.speed_mps",
+                "y_signal": "vd.mu_lat_total",
+                "z_color_signal": "IMU_acceleration.Y_axis",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Chassis Roll vs Ay (Roll Gradient)",
+                "x_signal": "vd.ay_filt_g",
+                "y_signal": "vd.chassis_roll_deg",
+                "z_color_signal": "vd.speed_mps",
+                "equal_aspect": false,
+                "show_g_rings": false,
+                "fit_mode": "linear",
+                "color_by_run": true
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Roll Displacement vs Ay",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "vd.front_roll_displacement_mm",
+                "z_color_signal": "vd.rear_roll_displacement_mm",
+                "equal_aspect": false,
+                "show_g_rings": false
+              },
+              {
+                "type": "pane",
+                "widget": "xy_scatter",
+                "title": "Shockpot vs Ay",
+                "x_signal": "IMU_acceleration.Y_axis",
+                "y_signal": "front_shockpots.left",
+                "z_color_signal": "rear_shockpots.left",
+                "equal_aspect": false,
+                "show_g_rings": false
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Ride Height & Chassis Roll vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.front_ride_height_mm" },
+                  { "signal_id": "vd.rear_ride_height_mm" },
+                  { "signal_id": "vd.chassis_roll_deg" },
+                  { "signal_id": "vd.pitch_angle_deg" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Shockpot Velocity (High & Low Speed) vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.damper_vel_fl_low_mms" },
+                  { "signal_id": "vd.damper_vel_fl_high_mms" },
+                  { "signal_id": "vd.damper_vel_rl_low_mms" },
+                  { "signal_id": "vd.damper_vel_rl_high_mms" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Shockpot Displacements vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "front_shockpots.left" },
+                  { "signal_id": "front_shockpots.right" },
+                  { "signal_id": "rear_shockpots.left" },
+                  { "signal_id": "rear_shockpots.right" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Speed & Handling Response vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "vd.speed_mps" },
+                  { "signal_id": "IMU_acceleration.X_axis" },
+                  { "signal_id": "IMU_acceleration.Y_axis" },
+                  { "signal_id": "IMU_angular_rate.Z_axis" },
+                  { "signal_id": "LWS_Standard.LWS_ANGLE" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.48, 0.52],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "histogram",
+                "title": "Damper Vel FL (4-Band Histogram)",
+                "signal_id": "vd.damper_vel_fl_mms",
+                "bin_count": 36,
+                "percent_mode": true,
+                "damper_split_mms": 25.0,
+                "symmetric_zero": true
+              },
+              {
+                "type": "pane",
+                "widget": "histogram",
+                "title": "Damper Vel RL (4-Band Histogram)",
+                "signal_id": "vd.damper_vel_rl_mms",
+                "bin_count": 36,
+                "percent_mode": true,
+                "damper_split_mms": 25.0,
+                "symmetric_zero": true
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Velocity",
+                "color_signal": "vd.speed_mps",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Ax",
+                "color_signal": "IMU_acceleration.X_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Ay",
+                "color_signal": "IMU_acceleration.Y_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Yaw Rate",
+                "color_signal": "IMU_angular_rate.Z_axis",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Throttle",
+                "color_signal": "pedals.throttle",
+                "max_distance_meters": 500.0
+              },
+              {
+                "type": "pane",
+                "widget": "gps_plot",
+                "title": "GPS Track: Brake",
+                "color_signal": "pedals.brake",
+                "max_distance_meters": 500.0
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

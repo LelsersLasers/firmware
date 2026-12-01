@@ -1,0 +1,195 @@
+{
+  "id": "thermals_cooling",
+  "schema_version": 1,
+  "name": "Thermals — IGBTs, Motors, Oil & Pack",
+  "description": "Thermal validation workspace: IGBT, Inverter Cold Plate, Motor, Gearbox Oil, and Pack temperatures with VCU derating & FSAE 60 C limit lines, plus Pack/IGBT Temp vs Power scatters.",
+  "custom_formulas": [],
+  "layout": {
+    "type": "linear",
+    "dir": "horizontal",
+    "shares": [0.58, 0.42],
+    "children": [
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.5, 0.5],
+        "children": [
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "IGBT Temperatures vs Time",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 115.0,
+                      "label": "115 C IGBT Derate",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "C"
+                    },
+                    {
+                      "value": 125.0,
+                      "label": "125 C IGBT Cutoff",
+                      "color_rgb": [239, 68, 68],
+                      "unit": "C"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "INVA_TEMPS.AMK_IGBTTemp" },
+                  { "signal_id": "INVB_TEMPS.AMK_IGBTTemp" },
+                  { "signal_id": "INVC_TEMPS.AMK_IGBTTemp" },
+                  { "signal_id": "INVD_TEMPS.AMK_IGBTTemp" },
+                  { "signal_id": "thermals.max_igbt_temp_c" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Inverter Cold Plate Temperatures vs Time",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 50.0,
+                      "label": "50 C Cold Plate Derate",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "C"
+                    },
+                    {
+                      "value": 60.0,
+                      "label": "60 C Cold Plate Limit",
+                      "color_rgb": [239, 68, 68],
+                      "unit": "C"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "INVA_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVB_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVC_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVD_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "thermals.max_inverter_temp_c" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Actual Torque and Cold Plate Temperature vs Time",
+                "x_mode": "utc_time",
+                "channels": [
+                  { "signal_id": "INVA_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVB_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVC_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVD_CRIT.AMK_ActualTorque" },
+                  { "signal_id": "INVA_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVB_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVC_TEMPS.AMK_InverterTemp" },
+                  { "signal_id": "INVD_TEMPS.AMK_InverterTemp" }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "tabs",
+            "active": 0,
+            "children": [
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Motor & Gearbox Oil Temperatures vs Time",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 115.0,
+                      "label": "115 C Motor Derate",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "C"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "INVA_TEMPS.AMK_MotorTemp" },
+                  { "signal_id": "INVB_TEMPS.AMK_MotorTemp" },
+                  { "signal_id": "INVC_TEMPS.AMK_MotorTemp" },
+                  { "signal_id": "INVD_TEMPS.AMK_MotorTemp" },
+                  { "signal_id": "thermals.max_oil_temp_c" }
+                ]
+              },
+              {
+                "type": "pane",
+                "widget": "scope",
+                "title": "Pack Temp, Margin & Heat Loss vs Time",
+                "x_mode": "utc_time",
+                "plot": {
+                  "reference_lines": [
+                    {
+                      "value": 50.0,
+                      "label": "50 C Pack Derate",
+                      "color_rgb": [245, 158, 11],
+                      "unit": "C"
+                    },
+                    {
+                      "value": 60.0,
+                      "label": "60 C FSAE Pack Limit",
+                      "color_rgb": [239, 68, 68],
+                      "unit": "C"
+                    }
+                  ]
+                },
+                "channels": [
+                  { "signal_id": "battery.pack_temp_c" },
+                  { "signal_id": "thermals.pack_temp_margin_c" },
+                  { "signal_id": "powertrain.heat_loss_kw" },
+                  { "signal_id": "battery.power_rms_30s_kw" }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "linear",
+        "dir": "vertical",
+        "shares": [0.34, 0.33, 0.33],
+        "children": [
+          {
+            "type": "pane",
+            "widget": "xy_scatter",
+            "title": "Battery Voltage vs Pack Temperature",
+            "x_signal": "battery.pack_temp_c",
+            "y_signal": "battery.voltage_v",
+            "z_color_signal": "battery.power_kw",
+            "equal_aspect": false,
+            "show_g_rings": false
+          },
+          {
+            "type": "pane",
+            "widget": "xy_scatter",
+            "title": "IGBT Temp vs Power Drawn",
+            "x_signal": "battery.power_kw",
+            "y_signal": "thermals.max_igbt_temp_c",
+            "z_color_signal": "powertrain.heat_loss_kw",
+            "equal_aspect": false,
+            "show_g_rings": false
+          },
+          {
+            "type": "pane",
+            "widget": "xy_scatter",
+            "title": "Pack Temp vs Power Drawn",
+            "x_signal": "battery.power_kw",
+            "y_signal": "battery.pack_temp_c",
+            "z_color_signal": "battery.power_rms_30s_kw",
+            "equal_aspect": false,
+            "show_g_rings": false
+          }
+        ]
+      }
+    ]
+  }
+}
