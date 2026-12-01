@@ -828,6 +828,12 @@ impl VirtualTimelineRouter {
         self.router_revision = self.router_revision.wrapping_add(1);
     }
 
+    /// Stamp and persist/sync the active vehicle profile to the backend and cloud.
+    pub fn sync_active_vehicle_profile(&mut self) {
+        let prev_ts = self.formula_engine.vehicle_params().active().updated_at_ms;
+        self.persist_active_vehicle_profile(prev_ts);
+    }
+
     pub fn set_vehicle_param(&mut self, key_or_ref: &str, value: f64) -> bool {
         let prev_ts = self.formula_engine.vehicle_params().active().updated_at_ms;
         if self.formula_engine.set_vehicle_param(key_or_ref, value) {

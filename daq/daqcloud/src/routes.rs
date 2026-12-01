@@ -863,10 +863,7 @@ async fn post_export_handler(
         .registry
         .list_derived_signals(true)
         .unwrap_or_default();
-    let cloud_vehicle_profiles = state
-        .registry
-        .list_vehicle_profiles()
-        .unwrap_or_default();
+    let cloud_vehicle_profiles = state.registry.list_vehicle_profiles().unwrap_or_default();
     let export_res = tokio::task::spawn_blocking(move || {
         let mut router = daqcore::router::VirtualTimelineRouter::open_store(
             &store_dir,
@@ -2612,6 +2609,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(hdr_del.status(), StatusCode::OK);
+
+        // 6b. Vehicle params GET is public; POST requires write token
+        let vp_get = client
+            .get(format!("{base_url}/api/v1/vehicle-params"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_get.status(), StatusCode::OK);
+        let mut profiles: Vec<VehicleProfile> = vp_get.json().await.unwrap();
+        assert!(!profiles.is_empty());
+        let mut edited_profile = profiles.remove(0);
+        if let Some(mass) = edited_profile.params.get_mut("mass_kg") {
+            mass.value += 12.5;
+        }
+        edited_profile.updated_at_ms = 500;
+
+        let vp_unauth = client
+            .post(format!("{base_url}/api/v1/vehicle-params"))
+            .json(&VehicleProfileUpsertPayload::Single(Box::new(
+                edited_profile.clone(),
+            )))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_unauth.status(), StatusCode::UNAUTHORIZED);
+
+        let vp_auth = client
+            .post(format!("{base_url}/api/v1/vehicle-params"))
+            .header(header::AUTHORIZATION, "Bearer per-secret-token-2026")
+            .json(&VehicleProfileUpsertPayload::Single(Box::new(
+                edited_profile.clone(),
+            )))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(vp_auth.status(), StatusCode::OK);
 
         // 7. Tailscale peer IP is automatically authorized without any token header
         let empty_headers = HeaderMap::new();

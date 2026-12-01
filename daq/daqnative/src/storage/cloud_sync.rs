@@ -955,10 +955,12 @@ async fn sync_catalog_and_overviews(
     let mut vehicle_profiles_changed = false;
     for profile in &catalog.vehicle_profiles {
         remote_profile_map.insert(profile.id.clone(), profile.updated_at_ms);
-        if reg
-            .upsert_vehicle_profile(profile)
-            .map_err(|e| format!("Failed to upsert remote vehicle profile {}: {e}", profile.id))?
-        {
+        if reg.upsert_vehicle_profile(profile).map_err(|e| {
+            format!(
+                "Failed to upsert remote vehicle profile {}: {e}",
+                profile.id
+            )
+        })? {
             vehicle_profiles_changed = true;
         }
     }

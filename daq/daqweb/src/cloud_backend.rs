@@ -1,5 +1,5 @@
 use daqcore::{
-    analysis::DerivedSignalDef,
+    analysis::{DerivedSignalDef, VehicleProfile},
     router::{
         CloudPollOutcome, PartitionPreloadPayload, RepaintCallback, Resolution, RouterBackend,
         RouterError, SignalSeries, TileCache, TileKey, TileLoadResult, TileLoader,
@@ -10,6 +10,7 @@ use daqcore::{
         Annotation, AnnotationUpsertPayload, BackendLoadingActivity, CatalogResponse,
         CloudStatsResponse, CloudStatsSnapshot, CloudSyncStatus, DerivedSignalUpsertPayload,
         InMemoryCatalog, PartitionManifest, RegisteredPartition, TrackDay,
+        VehicleProfileUpsertPayload,
     },
     time::Time,
 };
@@ -153,6 +154,9 @@ enum WebCloudEvent {
     DerivedSignalsPolled {
         signals: Vec<DerivedSignalDef>,
     },
+    VehicleProfilesPolled {
+        profiles: Vec<VehicleProfile>,
+    },
     PreloadLoaded {
         partition_id: String,
         payload: PartitionPreloadPayload,
@@ -163,6 +167,7 @@ enum WebCloudEvent {
     },
     AnnotationSaved(Annotation),
     DerivedSignalSaved(DerivedSignalDef),
+    VehicleProfileSaved(VehicleProfile),
     WriteAuthError {
         url: String,
         status: u16,
@@ -192,9 +197,11 @@ pub struct WebCloudRouterBackend {
     catalog_in_flight: bool,
     annotations_in_flight: bool,
     derived_in_flight: bool,
+    vehicle_profiles_in_flight: bool,
     initial_catalog_loaded: bool,
     last_annotation_sync_ms: i64,
     last_derived_sync_ms: i64,
+    last_vehicle_profile_sync_ms: i64,
     stats_snapshot: Arc<Mutex<CloudStatsSnapshot>>,
 }
 
@@ -218,9 +225,11 @@ impl WebCloudRouterBackend {
             catalog_in_flight: false,
             annotations_in_flight: false,
             derived_in_flight: false,
+            vehicle_profiles_in_flight: false,
             initial_catalog_loaded: false,
             last_annotation_sync_ms: 0,
             last_derived_sync_ms: 0,
+            last_vehicle_profile_sync_ms: 0,
             stats_snapshot: Arc::new(Mutex::new(CloudStatsSnapshot::default())),
         }
     }
@@ -280,11 +289,12 @@ impl WebCloudRouterBackend {
         let Some(base_url) = self.base_url.clone() else {
             return;
         };
-        if self.annotations_in_flight || self.derived_in_flight {
+        if self.annotations_in_flight || self.derived_in_flight || self.vehicle_profiles_in_flight {
             return;
         }
         self.annotations_in_flight = true;
         self.derived_in_flight = true;
+        self.vehicle_profiles_in_flight = true;
         self.last_catalog_poll = Some(web_time::Instant::now());
 
         let trimmed = base_url.trim_end_matches('/');
@@ -327,7 +337,7 @@ impl WebCloudRouterBackend {
         );
         let tx_sig = self.ev_tx.clone();
         let repaint_sig = self.repaint_cb.clone();
-        let url_for_sig_ev = base_url;
+        let url_for_sig_ev = base_url.clone();
 
         ehttp::fetch(ehttp::Request::get(&sig_url), move |resp_res| {
             let ev = match resp_res {
@@ -351,6 +361,38 @@ impl WebCloudRouterBackend {
             };
             let _ = tx_sig.send(ev);
             if let Some(cb) = &repaint_sig {
+                cb();
+            }
+        });
+
+        let since_vp_ms = self.last_vehicle_profile_sync_ms.saturating_add(1);
+        let vp_url = format!("{trimmed}/api/v1/vehicle-params?since_utc_ms={since_vp_ms}");
+        let tx_vp = self.ev_tx.clone();
+        let repaint_vp = self.repaint_cb.clone();
+        let url_for_vp_ev = base_url;
+
+        ehttp::fetch(ehttp::Request::get(&vp_url), move |resp_res| {
+            let ev = match resp_res {
+                Ok(resp) if resp.ok => {
+                    match serde_json::from_slice::<Vec<VehicleProfile>>(&resp.bytes) {
+                        Ok(profiles) => WebCloudEvent::VehicleProfilesPolled { profiles },
+                        Err(e) => WebCloudEvent::Error {
+                            url: url_for_vp_ev,
+                            error: format!("Invalid vehicle-params JSON: {e}"),
+                        },
+                    }
+                }
+                Ok(resp) => WebCloudEvent::Error {
+                    url: url_for_vp_ev,
+                    error: format!("Vehicle params HTTP {}", resp.status),
+                },
+                Err(err) => WebCloudEvent::Error {
+                    url: url_for_vp_ev,
+                    error: err,
+                },
+            };
+            let _ = tx_vp.send(ev);
+            if let Some(cb) = &repaint_vp {
                 cb();
             }
         });
@@ -659,6 +701,44 @@ impl RouterBackend for WebCloudRouterBackend {
         Ok(deleted)
     }
 
+    fn query_all_vehicle_profiles(&self) -> Result<Vec<VehicleProfile>, RouterError> {
+        Ok(self.catalog.query_vehicle_profiles())
+    }
+
+    fn upsert_vehicle_profile(&mut self, profile: &VehicleProfile) -> Result<bool, RouterError> {
+        let changed = self.catalog.upsert_vehicle_profile(profile);
+        if let Some(base_url) = &self.base_url
+            && let Ok(body) = serde_json::to_vec(&VehicleProfileUpsertPayload::Single(Box::new(
+                profile.clone(),
+            )))
+        {
+            let trimmed = base_url.trim_end_matches('/');
+            let mut req = ehttp::Request::post(format!("{trimmed}/api/v1/vehicle-params"), body);
+            req.headers.insert("Content-Type", "application/json");
+            self.attach_write_auth(&mut req);
+            let tx = self.ev_tx.clone();
+            let repaint = self.repaint_cb.clone();
+            let url_for_ev = base_url.clone();
+            let profile_clone = profile.clone();
+            ehttp::fetch(req, move |res| {
+                if let Ok(resp) = res {
+                    if resp.ok {
+                        let _ = tx.send(WebCloudEvent::VehicleProfileSaved(profile_clone));
+                    } else if resp.status == 401 || resp.status == 403 {
+                        let _ = tx.send(WebCloudEvent::WriteAuthError {
+                            url: url_for_ev,
+                            status: resp.status,
+                        });
+                    }
+                    if let Some(cb) = &repaint {
+                        cb();
+                    }
+                }
+            });
+        }
+        Ok(changed)
+    }
+
     fn set_repaint_callback(&mut self, callback: Option<RepaintCallback>) {
         self.repaint_cb = callback.clone();
         self.loader.set_repaint_callback(callback);
@@ -680,9 +760,11 @@ impl RouterBackend for WebCloudRouterBackend {
         self.catalog_in_flight = false;
         self.annotations_in_flight = false;
         self.derived_in_flight = false;
+        self.vehicle_profiles_in_flight = false;
         self.initial_catalog_loaded = false;
         self.last_annotation_sync_ms = 0;
         self.last_derived_sync_ms = 0;
+        self.last_vehicle_profile_sync_ms = 0;
         self.spawn_catalog_fetch();
         Ok(())
     }
@@ -727,9 +809,11 @@ impl RouterBackend for WebCloudRouterBackend {
         self.catalog_in_flight = false;
         self.annotations_in_flight = false;
         self.derived_in_flight = false;
+        self.vehicle_profiles_in_flight = false;
         self.initial_catalog_loaded = false;
         self.last_annotation_sync_ms = 0;
         self.last_derived_sync_ms = 0;
+        self.last_vehicle_profile_sync_ms = 0;
     }
 
     fn cloud_status(&self) -> CloudSyncStatus {
@@ -740,16 +824,19 @@ impl RouterBackend for WebCloudRouterBackend {
         self.catalog_in_flight = false;
         self.annotations_in_flight = false;
         self.derived_in_flight = false;
+        self.vehicle_profiles_in_flight = false;
         self.spawn_catalog_fetch();
     }
 
     fn poll_cloud_sync(&mut self, tile_cache: &mut TileCache) -> CloudPollOutcome {
-        // Once the initial catalog is loaded, poll lightweight `/api/v1/annotations?since_utc_ms=...`
-        // and `/api/v1/derived-signals?since_utc_ms=...` every 2.5 seconds.
+        // Once the initial catalog is loaded, poll lightweight `/api/v1/annotations?since_utc_ms=...`,
+        // `/api/v1/derived-signals?since_utc_ms=...`, and `/api/v1/vehicle-params?since_utc_ms=...`
+        // every 2.5 seconds.
         if self.base_url.is_some()
             && !self.catalog_in_flight
             && !self.annotations_in_flight
             && !self.derived_in_flight
+            && !self.vehicle_profiles_in_flight
             && self
                 .last_catalog_poll
                 .is_none_or(|t| t.elapsed().as_secs_f32() >= 2.5)
@@ -797,6 +884,13 @@ impl RouterBackend for WebCloudRouterBackend {
                             outcome.reload_derived_signals = true;
                         }
                     }
+                    for profile in &catalog.vehicle_profiles {
+                        self.last_vehicle_profile_sync_ms =
+                            self.last_vehicle_profile_sync_ms.max(profile.updated_at_ms);
+                        if self.catalog.upsert_vehicle_profile(profile) {
+                            outcome.reload_vehicle_profiles = true;
+                        }
+                    }
                     if catalog.partitions.len() != prev_part_count {
                         outcome.reload_partitions = true;
                     }
@@ -820,6 +914,17 @@ impl RouterBackend for WebCloudRouterBackend {
                             self.last_derived_sync_ms.max(sig.updated_at_ms);
                         if self.catalog.upsert_derived_signal(sig) {
                             outcome.reload_derived_signals = true;
+                        }
+                    }
+                    self.update_connected_status();
+                }
+                WebCloudEvent::VehicleProfilesPolled { profiles } => {
+                    self.vehicle_profiles_in_flight = false;
+                    for profile in &profiles {
+                        self.last_vehicle_profile_sync_ms =
+                            self.last_vehicle_profile_sync_ms.max(profile.updated_at_ms);
+                        if self.catalog.upsert_vehicle_profile(profile) {
+                            outcome.reload_vehicle_profiles = true;
                         }
                     }
                     self.update_connected_status();
@@ -860,6 +965,14 @@ impl RouterBackend for WebCloudRouterBackend {
                     outcome.reload_derived_signals = true;
                     self.update_connected_status();
                 }
+                WebCloudEvent::VehicleProfileSaved(profile) => {
+                    self.write_auth_error = None;
+                    self.last_vehicle_profile_sync_ms =
+                        self.last_vehicle_profile_sync_ms.max(profile.updated_at_ms);
+                    self.catalog.upsert_vehicle_profile(&profile);
+                    outcome.reload_vehicle_profiles = true;
+                    self.update_connected_status();
+                }
                 WebCloudEvent::WriteAuthError { url, status } => {
                     let msg = format!(
                         "Write rejected (HTTP {status}): enter Write Password in Settings (⚙) or connect via Tailscale"
@@ -871,6 +984,7 @@ impl RouterBackend for WebCloudRouterBackend {
                     self.catalog_in_flight = false;
                     self.annotations_in_flight = false;
                     self.derived_in_flight = false;
+                    self.vehicle_profiles_in_flight = false;
                     self.status = CloudSyncStatus::Error { url, error };
                 }
             }
@@ -928,7 +1042,9 @@ impl RouterBackend for WebCloudRouterBackend {
         let stats_fetching = self.stats_snapshot.lock().is_ok_and(|g| g.is_loading);
         BackendLoadingActivity {
             catalog_syncing: self.catalog_in_flight,
-            metadata_syncing: self.annotations_in_flight || self.derived_in_flight,
+            metadata_syncing: self.annotations_in_flight
+                || self.derived_in_flight
+                || self.vehicle_profiles_in_flight,
             stats_fetching,
             in_flight_preloads: self.in_flight_preloads.len(),
             pending_downloads: 0,

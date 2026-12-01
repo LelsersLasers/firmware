@@ -524,6 +524,58 @@ async fn milestone8_two_instance_per26_sync_and_realtime_annotations() {
         "Instance B should receive derived signal deletion via WebSocket"
     );
 
+    // -------------------------------------------------------------------------
+    // 6. Real-time vehicle parameter profile sync + reset via WebSocket
+    // -------------------------------------------------------------------------
+    let default_mass_kg = router_a
+        .formula_engine()
+        .vehicle_params()
+        .get_value("mass_kg")
+        .expect("PER26 built-in mass_kg");
+    let custom_mass_kg = default_mass_kg + 17.5;
+    assert!(router_a.set_vehicle_param("mass_kg", custom_mass_kg));
+
+    let mut vp_synced = false;
+    let vp_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < vp_deadline {
+        router_b.poll_cloud_sync();
+        if router_b
+            .formula_engine()
+            .vehicle_params()
+            .get_value("mass_kg")
+            .is_some_and(|v| (v - custom_mass_kg).abs() < 1e-6)
+        {
+            vp_synced = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        vp_synced,
+        "Instance B should receive live vehicle parameter update via WebSocket"
+    );
+
+    assert!(router_a.reset_active_vehicle_profile());
+    let mut vp_reset_synced = false;
+    let vp_reset_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < vp_reset_deadline {
+        router_b.poll_cloud_sync();
+        if router_b
+            .formula_engine()
+            .vehicle_params()
+            .get_value("mass_kg")
+            .is_some_and(|v| (v - default_mass_kg).abs() < 1e-6)
+        {
+            vp_reset_synced = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        vp_reset_synced,
+        "Instance B should receive vehicle parameter reset via WebSocket"
+    );
+
     router_a.disconnect_cloud();
     router_b.disconnect_cloud();
     server_handle.abort();
